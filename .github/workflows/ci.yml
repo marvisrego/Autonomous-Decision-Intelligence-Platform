@@ -1,0 +1,86 @@
+name: Verify local analytics
+on:
+  push:
+    branches: [dev]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_USER: aegis_owner
+          POSTGRES_PASSWORD: aegis_ci_ephemeral
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U aegis_owner"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements/local.lock
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.14.0"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install locked Python packages
+        run: |
+          python -m pip install --require-hashes -r requirements/local.lock
+          python -m pip install --no-deps -e .
+          python -m pip check
+      - name: Initialize isolated CI database
+        env:
+          CI_DB_USER: aegis_owner
+          CI_DB_PASSWORD: aegis_ci_ephemeral
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from urllib.parse import quote
+          from aegis.database import setup_local
+          url = f"postgresql://{os.environ['CI_DB_USER']}:{quote(os.environ['CI_DB_PASSWORD'])}@127.0.0.1:55432/postgres"
+          setup_local(url,Path('.env.local'))
+          PY
+          python -m aegis.cli seed
+      - name: Check source and run PostgreSQL tests
+        run: |
+          ruff check backend tests scripts
+          ruff format --check backend tests scripts
+          mypy backend/src
+          python scripts/check_secrets.py
+          pytest -q
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          npx playwright install --with-deps chromium
+      - name: Browser integration
+        run: |
+          python -m uvicorn aegis.api:app --host 127.0.0.1 --port 8000 > /tmp/aegis-api.log 2>&1 &
+          (cd frontend && npm run dev > /tmp/aegis-ui.log 2>&1) &
+          python - <<'PY'
+          import time,urllib.request
+          for url in ['http://127.0.0.1:8000/health/ready','http://127.0.0.1:5173']:
+              for attempt in range(60):
+                  try:
+                      urllib.request.urlopen(url,timeout=2)
+                      break
+                  except Exception:
+                      time.sleep(1)
+              else:
+                  raise SystemExit('Service did not become ready')
+          PY
+          cd frontend && npm run test:e2e

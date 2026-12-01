@@ -4,6 +4,8 @@ A working local analyst console for NovaMart, a fictional retailer operating in 
 
 **Current execution mode: deterministic mock planning and judging. No NVIDIA/OpenRouter calls or architecture benchmark results are claimed.** Real provider integration, Qdrant ingestion and public deployment remain outstanding.
 
+![Actual local AegisAI console](./docs/screenshots/local-console.png)
+
 ## Working locally
 
 - Versioned PostgreSQL schemas, isolated read-only/application/checkpoint roles and two transactional migrations.
