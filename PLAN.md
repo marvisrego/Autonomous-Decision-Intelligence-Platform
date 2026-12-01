@@ -1,6 +1,6 @@
 # Delivery plan
 
-Status: ready for user review; architecture approval pending. Updated 2026-12-01.
+Status: architecture approved by user on 2026-12-01; implementation in progress. Updated 2026-12-01.
 
 ## Objective
 
@@ -18,9 +18,9 @@ Use strictly free services, respect provider budgets and distinguish local capab
 - [x] Verify Python 3.12 is available and Node 22.14.0/npm 10.9.2 are installed.
 - [x] Resolve proposed Python pins with a Python 3.12 Windows binary-only pip dry run, and frontend pins with npm lock-only peer resolution.
 - [x] Draft the seven requested planning documents and update repository navigation.
-- [ ] Obtain approval for this plan and its proposed defaults before implementation.
+- [x] Obtain approval for this plan and its proposed defaults before implementation.
 
-No runtime dependencies were installed as part of the dry runs. No application code, cloud connections, migrations, training, benchmark execution or deployment has started. Resolver success is not runtime compatibility evidence.
+Implementation now runs locally against PostgreSQL with real SQL/statistics/training and deterministic mock orchestration. Remote services, real provider calls, architecture benchmarks and deployment have not run. See the progress record below.
 
 ## Milestones and exit criteria
 
@@ -44,18 +44,18 @@ Build relevant tests in each milestone. Do not defer testing to the end or claim
 
 ### Foundation
 
-- [ ] Capture approval status and final defaults in [DECISIONS.md](./DECISIONS.md).
-- [ ] Create minimal backend/frontend structure and exact direct pins; generate full transitive locks.
+- [x] Capture approval status and final defaults in [DECISIONS.md](./DECISIONS.md).
+- [x] Create minimal backend/frontend structure and exact direct pins; generate full transitive locks.
 - [ ] Verify Windows and Linux imports/builds; document any compatibility-driven version changes.
-- [ ] Add secret exclusions, blank .env.example and ignored .env without overwriting existing values.
-- [ ] Implement typed configuration, explicit mock mode, safe logging and health endpoints.
+- [x] Add secret exclusions, blank .env.example and ignored .env without overwriting existing values.
+- [x] Implement typed configuration, explicit mock mode, safe logging and health endpoints.
 - [ ] Complete Docker/WSL setup when administrator access is available; provide a native development path while blocked.
 - [ ] Add Dockerfiles/Compose for local PostgreSQL and app; keep MLflow/Qdrant local options optional to fit 16 GB RAM.
 - [ ] Add GitHub Actions for relevant lint, types, tests, frontend build and secret checks, without credentials in pull-request logs.
 
 ### Database and data
 
-- [ ] Implement versioned migrations, comments, constraints, indexes and read-only roles from [DATABASE_SCHEMA.md](./DATABASE_SCHEMA.md).
+- [x] Implement versioned migrations, comments, constraints, indexes and read-only roles from [DATABASE_SCHEMA.md](./DATABASE_SCHEMA.md).
 - [ ] Build deterministic small/medium/large generators, scenario manifests and validation/quarantine outputs.
 - [ ] Verify chronology, FX/accounting, splits, referential integrity and realistic distributions.
 - [ ] Add idempotent staging/activation, stats inspection and exact-version cleanup requiring approval.
@@ -68,8 +68,8 @@ Build relevant tests in each milestone. Do not defer testing to the end or claim
 - [ ] Smoke-test configured model IDs, structured output, reasoning controls, embedding dimensions and reranking endpoint within quota.
 - [ ] Permit only verified free OpenRouter mappings; keep Kimi escalation disabled until verified free/available.
 - [ ] Implement typed plan/DAG validation, deterministic tool contracts and SQL AST plus database enforcement.
-- [ ] Implement numerical/statistical tools, revenue decomposition and evidence lineage.
-- [ ] Implement concurrency-safe reducers, artifact publication, dependency dispatch and completion barriers.
+- [x] Implement numerical/statistical tools, revenue decomposition and evidence lineage.
+- [x] Implement concurrency-safe reducers, artifact publication, dependency dispatch and completion barriers.
 - [ ] Implement hybrid judge, classified failures, bounded backoff/corrections and selective recovery.
 - [ ] Implement run leases, checkpoint reconciliation, cancellation and real SSE replay.
 - [ ] Implement actual controlled backend fault injection with tester authorization.
@@ -87,7 +87,7 @@ Build relevant tests in each milestone. Do not defer testing to the end or claim
 
 - [ ] Implement Supabase Auth, ownership, global/user quotas and approved public examples.
 - [ ] Build analyst workspaces, dark/light themes, real live graph, inspectable SQL/models and accessible mobile controls.
-- [ ] Implement HTML/CSV/JSON report downloads with accepted evidence and disclosed limitations.
+- [x] Implement HTML/CSV/JSON report downloads with accepted evidence and disclosed limitations.
 - [ ] Freeze the benchmark corpus and execute deterministic regressions, then bounded real-provider trials.
 - [ ] Compare five variants plus matched-model ablations; publish only actual results.
 - [ ] Measure hosted memory, cold starts and small training fit before final public workload selection.
@@ -104,7 +104,7 @@ Keep this checklist current. Major scope/architecture changes require discussion
 
 ## Gates and blockers
 
-- **Plan approval:** required now by the user's brief before coding.
+- **Plan approval:** obtained on 2026-12-01. Routine local implementation is authorized.
 - **Credentials:** owner supplies local configuration; no credentials in chat. Accounts exist for Supabase and Qdrant, but project/cluster identity and access are not verified.
 - **Remote setup:** separate explicit authorization before connecting to or changing Supabase; no remote operations yet.
 - **Models:** catalog evidence exists for several requested models, but authenticated access, off/low/high controls and free cross-provider equivalence remain untested.
@@ -114,3 +114,13 @@ Keep this checklist current. Major scope/architecture changes require discussion
 ## Approval request
 
 Review [ARCHITECTURE.md](./ARCHITECTURE.md), [REQUIREMENTS.md](./REQUIREMENTS.md), [DECISIONS.md](./DECISIONS.md), [DATABASE_SCHEMA.md](./DATABASE_SCHEMA.md), [EVALUATION_PLAN.md](./EVALUATION_PLAN.md) and [SECURITY.md](./SECURITY.md). Approving this plan authorizes M1 onward locally, including routine dev commits. Remote database operations and deployment retain their separate gates.
+
+## Implementation progress: first local vertical slice
+
+Verified on Windows with Python 3.12.10 and Node 22.14.0. Native PostgreSQL 17.12 is running in ignored .local, isolated on loopback; Docker remains blocked. The small dataset reruns idempotently with identical checksum and readback counts. Two migrations and actual reader-role write/private-schema/function/temporary-table denial tests pass. Database size was approximately 27 MB before model-run/checkpoint history growth.
+
+The console completes revenue, forecasting and inactivity tasks in parallel through LangGraph. Injected transient revenue failure selectively retries while preserving successful customer work. Optional knowledge failure returns validated partial results. A fresh Engine resumes a PostgreSQL checkpoint before judging without rerunning accepted SQL tasks. Actual OS process-kill recovery is still outstanding.
+
+Forecast candidates include naive, seasonal naive, exponential smoothing and Random Forest. Inactivity candidates include prevalence, Logistic Regression and Random Forest. Held-out metrics, local MLflow and sampled SHAP have executed; XGBoost/SARIMA, customer-disjoint evaluation and broader scenario coverage remain open. Weak measured metrics are shown without promoting an unsupported performance claim.
+
+Frontend production build and desktop/mobile browser interactions passed. Native code is linted/typed, role/security/graph/API/generation tests pass. Real provider adapters, Qdrant, production abuse controls, remote artifact storage, complete fault isolation and five-architecture evaluation are not complete. This is a working local slice, not completion of M1-M10 in full.

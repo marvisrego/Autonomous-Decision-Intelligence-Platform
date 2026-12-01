@@ -1,0 +1,323 @@
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Annotated
+from uuid import UUID
+
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel
+
+from aegis.config import Settings, get_settings
+from aegis.contracts import Plan, RunRequest
+from aegis.database import active_dataset, connection
+from aegis.engine import Engine
+from aegis.providers import ClarificationRequired, MockPlanner
+from aegis.reports import csv_report, html_report
+from aegis.store import AdmissionDenied, Store
+
+
+class Identity(BaseModel):
+    user_id: str
+    tester: bool = False
+
+
+async def identity(
+    request: Request, settings: Annotated[Settings, Depends(get_settings)]
+) -> Identity:
+    # Development bypass is restricted to actual loopback clients, never forwarded headers.
+    if (
+        settings.app_env in {"development", "test"}
+        and request.client
+        and request.client.host in {"127.0.0.1", "::1", "testclient"}
+    ):
+        return Identity(user_id="local-owner", tester=True)
+    token = request.headers.get("authorization", "")
+    if (
+        not token.startswith("Bearer ")
+        or not settings.supabase_url
+        or not settings.supabase_publishable_key
+    ):
+        raise HTTPException(401, "Sign in to run an analysis")
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            result = await client.get(
+                settings.supabase_url.rstrip("/") + "/auth/v1/user",
+                headers={"authorization": token, "apikey": settings.supabase_publishable_key},
+            )
+        if result.status_code != 200:
+            raise HTTPException(401, "Invalid or expired session")
+        user = result.json()
+        return Identity(
+            user_id=str(UUID(user["id"])),
+            tester=user.get("app_metadata", {}).get("aegis_tester") is True,
+        )
+    except (httpx.HTTPError, ValueError, KeyError) as exc:
+        raise HTTPException(401, "Session verification unavailable") from exc
+
+
+def create_app() -> FastAPI:
+    tasks: set[asyncio.Task] = set()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        yield
+        if tasks:
+            # Persisted checkpoints/leases handle ungraceful interruption separately.
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    app = FastAPI(title="AegisAI", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=get_settings().origins,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+
+    def background(
+        settings: Settings, rid: str, plan: Plan, dataset: dict, resume: bool = False
+    ) -> None:
+        task = asyncio.create_task(
+            asyncio.to_thread(Engine(settings, Store(settings)).execute, rid, plan, dataset, resume)
+        )
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
+    @app.exception_handler(Exception)
+    async def unexpected_error(request: Request, exc: Exception) -> Response:
+        return Response(
+            json.dumps(
+                {
+                    "detail": "Service operation failed; inspect local setup and safe execution events"
+                }
+            ),
+            status_code=503,
+            media_type="application/json",
+        )
+
+    @app.get("/health/live")
+    def live() -> dict:
+        return {"status": "alive", "version": "0.1.0"}
+
+    @app.get("/health/ready")
+    def ready(settings: Annotated[Settings, Depends(get_settings)]) -> dict:
+        try:
+            with connection(settings) as conn:
+                conn.execute("SELECT 1")
+            with connection(settings, reader=True) as conn:
+                conn.execute("SELECT 1")
+        except Exception as exc:
+            raise HTTPException(503, "Database configuration is not ready") from exc
+        return {"status": "ready", "execution_type": settings.execution_mode}
+
+    @app.get("/api/config")
+    def public_config(settings: Annotated[Settings, Depends(get_settings)]) -> dict:
+        return {
+            "execution_type": settings.execution_mode,
+            "environment": settings.app_env,
+            "supabase_url": settings.supabase_url,
+            "supabase_publishable_key": settings.supabase_publishable_key,
+            "fault_injection_enabled": settings.fault_injection_enabled,
+            "capabilities": ["revenue", "forecast", "customers"],
+            "limitations": [
+                "Provider orchestration is mock-only until authenticated model compatibility is verified.",
+                "Qdrant ingestion and hosted deployment are pending.",
+            ],
+        }
+
+    @app.get("/api/dataset")
+    def dataset(
+        user: Annotated[Identity, Depends(identity)],
+        settings: Annotated[Settings, Depends(get_settings)],
+    ) -> dict:
+        data = active_dataset(settings)
+        return {
+            "dataset_version": data["dataset_version"],
+            "profile": data["profile"],
+            "end_date": data["end_date"],
+            "synthetic": True,
+            "row_counts": data["manifest"]["row_counts"],
+        }
+
+    def create_run(
+        body: RunRequest,
+        user: Annotated[Identity, Depends(identity)],
+        settings: Annotated[Settings, Depends(get_settings)],
+    ) -> dict:
+        if settings.execution_mode != "mock":
+            raise HTTPException(
+                503,
+                "Real provider adapters require verification before activation; no mock fallback was used",
+            )
+        if body.fault != "none" and (not user.tester or not settings.fault_injection_enabled):
+            raise HTTPException(
+                403, "Fault injection requires tester authorization and explicit configuration"
+            )
+        try:
+            plan = MockPlanner().plan(body.question)
+            data = active_dataset(settings)
+            store = Store(settings)
+            rid = store.create(user.user_id, body.question, data["dataset_version"], body.fault)
+        except ClarificationRequired as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except AdmissionDenied as exc:
+            raise HTTPException(429, str(exc)) from exc
+        return {
+            "run_id": rid,
+            "status": "queued",
+            "execution_type": "mock",
+            "plan": plan.model_dump(),
+            "_dataset": data,
+        }
+
+    @app.post("/api/runs", status_code=202)
+    async def submit(
+        body: RunRequest,
+        user: Annotated[Identity, Depends(identity)],
+        settings: Annotated[Settings, Depends(get_settings)],
+    ) -> dict:
+        result = await asyncio.to_thread(create_run, body, user, settings)
+        data = result.pop("_dataset")
+        background(settings, result["run_id"], Plan.model_validate(result["plan"]), data)
+        return result
+
+    @app.get("/api/runs")
+    def history(
+        user: Annotated[Identity, Depends(identity)],
+        settings: Annotated[Settings, Depends(get_settings)],
+    ) -> list[dict]:
+        return Store(settings).history(user.user_id)
+
+    def owned(rid: UUID, user: Identity, settings: Settings) -> dict:
+        run = Store(settings).get(str(rid), user.user_id)
+        if not run:
+            raise HTTPException(404, "Analysis not found")
+        return run
+
+    @app.get("/api/runs/{rid}")
+    def run_detail(
+        rid: UUID,
+        user: Annotated[Identity, Depends(identity)],
+        settings: Annotated[Settings, Depends(get_settings)],
+    ) -> dict:
+        return owned(rid, user, settings)
+
+    @app.post("/api/runs/{rid}/cancel")
+    def cancel(
+        rid: UUID,
+        user: Annotated[Identity, Depends(identity)],
+        settings: Annotated[Settings, Depends(get_settings)],
+    ) -> dict:
+        owned(rid, user, settings)
+        if not Store(settings).cancel(str(rid), user.user_id):
+            raise HTTPException(409, "Only active analyses can be cancelled")
+        return {
+            "status": "cancellation_requested",
+            "limitations": "In-flight numerical work completes before cooperative cancellation",
+        }
+
+    @app.get("/api/runs/{rid}/events")
+    async def events(
+        rid: UUID,
+        user: Annotated[Identity, Depends(identity)],
+        settings: Annotated[Settings, Depends(get_settings)],
+        after: int = Query(default=0, ge=0),
+    ) -> StreamingResponse:
+        await asyncio.to_thread(owned, rid, user, settings)
+        store = Store(settings)
+
+        async def stream() -> AsyncIterator[str]:
+            cursor = after
+            for _ in range(1800):
+                rows = await asyncio.to_thread(store.events, str(rid), cursor)
+                for row in rows:
+                    cursor = row["sequence"]
+                    yield (
+                        "id: "
+                        + str(cursor)
+                        + "\ndata: "
+                        + json.dumps(jsonable_encoder(row))
+                        + "\n\n"
+                    )
+                run = await asyncio.to_thread(store.get, str(rid), user.user_id)
+                if (
+                    run
+                    and run["status"]
+                    in {"completed", "partial", "failed", "cancelled", "interrupted"}
+                    and not rows
+                ):
+                    return
+                yield ": heartbeat\n\n"
+                await asyncio.sleep(0.25)
+
+        return StreamingResponse(
+            stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/api/runs/{rid}/resume", status_code=202)
+    async def resume(
+        rid: UUID,
+        user: Annotated[Identity, Depends(identity)],
+        settings: Annotated[Settings, Depends(get_settings)],
+    ) -> dict:
+        await asyncio.to_thread(owned, rid, user, settings)
+        engine = Engine(settings, Store(settings))
+        try:
+            plan, data = await asyncio.to_thread(engine.resume_payload, str(rid))
+            await asyncio.to_thread(Store(settings).claim_resume, str(rid), user.user_id)
+        except (ValueError, AdmissionDenied) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        background(settings, str(rid), plan, data, True)
+        return {"run_id": str(rid), "status": "queued", "resumed": True}
+
+    @app.get("/api/runs/{rid}/report")
+    def report(
+        rid: UUID,
+        user: Annotated[Identity, Depends(identity)],
+        settings: Annotated[Settings, Depends(get_settings)],
+        format: str = "html",
+    ) -> Response:
+        run = owned(rid, user, settings)
+        if run["status"] not in {"completed", "partial", "failed", "cancelled"}:
+            raise HTTPException(409, "Report is not final yet")
+        if format == "html":
+            body = html_report(run)
+            media = "text/html"
+        elif format == "csv":
+            body = csv_report(run)
+            media = "text/csv"
+        elif format == "json":
+            body = json.dumps(jsonable_encoder(run))
+            media = "application/json"
+        else:
+            raise HTTPException(422, "Choose html, csv or json")
+        return Response(
+            body,
+            media_type=media,
+            headers={
+                "Content-Disposition": f'attachment; filename="aegis-{rid}.{format}"',
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+            },
+        )
+
+    @app.get("/api/artifacts/{aid}")
+    def artifact(
+        aid: UUID,
+        user: Annotated[Identity, Depends(identity)],
+        settings: Annotated[Settings, Depends(get_settings)],
+    ) -> FileResponse:
+        record = Store(settings).read_artifact(str(aid), user.user_id)
+        if not record:
+            raise HTTPException(404, "Artifact not found")
+        return FileResponse(record[0], media_type=record[1], filename=f"{aid}.json")
+
+    return app
+
+
+app = create_app()

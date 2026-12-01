@@ -1,0 +1,45 @@
+import csv
+import html
+import io
+import json
+
+
+def html_report(run: dict) -> str:
+    result = run.get("result") or {}
+    parts = [
+        "<!doctype html><html lang='en'><meta charset='utf-8'><title>AegisAI report</title>",
+        "<style>body{font:16px Georgia,serif;max-width:960px;margin:48px auto;padding:24px;color:#202622}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f2ed;padding:20px}h1,h2{font-family:Arial,sans-serif}p{line-height:1.6}</style>",
+        "<h1>AegisAI | NovaMart analysis</h1>",
+        f"<p>{html.escape(run['question'])}</p>",
+        f"<p>Status: {html.escape(run['status'])}. Execution: {html.escape(run['execution_type'])}. All business data is synthetic.</p>",
+    ]
+    for name, value in result.get("results", {}).items():
+        parts.extend(
+            [
+                f"<h2>{html.escape(name.title())}</h2>",
+                "<pre>" + html.escape(json.dumps(value, indent=2, default=str)) + "</pre>",
+            ]
+        )
+    parts.append(
+        "<h2>Limitations and incomplete work</h2><pre>"
+        + html.escape(
+            json.dumps(
+                {
+                    "limitations": result.get("limitations", []),
+                    "failures": result.get("failures", {}),
+                },
+                indent=2,
+            )
+        )
+        + "</pre></html>"
+    )
+    return "".join(parts)
+
+
+def csv_report(run: dict) -> str:
+    rows = (run.get("result") or {}).get("results", {}).get("revenue", {}).get("contributions", [])
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=["country", "category", "current", "previous", "delta"])
+    writer.writeheader()
+    writer.writerows(rows)
+    return out.getvalue()

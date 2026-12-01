@@ -1,0 +1,18 @@
+# Local database alternative to the native Windows setup. No cloud services or paid workers.
+services:
+  db:
+    image: postgres:17.12
+    environment:
+      POSTGRES_USER: aegis_owner
+      POSTGRES_PASSWORD: ${LOCAL_POSTGRES_PASSWORD:?Set LOCAL_POSTGRES_PASSWORD in your ignored .env}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aegis_owner"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+volumes:
+  postgres-data:

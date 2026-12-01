@@ -1,6 +1,6 @@
 # Decisions and compatibility
 
-Recorded 2026-12-01. Confirmed choices reflect user answers; detailed implementation defaults remain proposed until plan approval. No remote setup or runtime validation is implied.
+Recorded 2026-12-01. The user approved the proposed plan and implementation defaults on 2026-12-01. No remote setup or runtime validation is implied.
 
 ## Decision register
 
@@ -130,4 +130,12 @@ Free-tier documentation can change; verify actual account allowances before remo
 
 ## Approval and unresolved checks
 
-Architecture approval is pending. The following are implementation verification gates rather than silently assumed facts: provider access and reasoning settings, free same-model failover, Kimi hosted availability, Qdrant vector configuration, Supabase project identity/role capabilities, final hosted dataset size, Linux imports and Render live training fit. Remote database operations and deployment each require separate approval.
+Architecture approval was obtained on 2026-12-01. The following are implementation verification gates rather than silently assumed facts: provider access and reasoning settings, free same-model failover, Kimi hosted availability, Qdrant vector configuration, Supabase project identity/role capabilities, final hosted dataset size, Linux imports and Render live training fit. Remote database operations and deployment each require separate approval.
+
+## Implementation compatibility evidence
+
+Python imports and local execution passed on Python 3.12.10; npm production build passed on Node 22.14.0. React Flow 13 no longer accepts the older colorMode prop; theme styling uses CSS variables. Graph and charts load lazily to reduce the initial JavaScript bundle.
+
+Universal hash-locked requirements were generated using uv 0.13.10 because host-only pip compilation does not capture Linux platform dependencies reliably. This is a build-tool adjustment, not an architecture change. Linux runtime and container verification remains separate from Windows verification. Optional MLflow uses a local SQLite tracking backend, not an alternative business database.
+
+Local schema migrations use a transactional numbered ledger with an advisory lock. Checkpointer tables are initialized by administrative setup and runtime checkpoint credentials cannot create tables afterward. No migration has run on Supabase.

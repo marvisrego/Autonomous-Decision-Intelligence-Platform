@@ -1,39 +1,97 @@
 # AegisAI: Autonomous Decision Intelligence Platform
 
-A portfolio platform planned to combine revenue diagnostics, forecasting and customer intelligence for NovaMart, a fictional retailer operating in the UAE, Saudi Arabia and the UK.
+A working local analyst console for NovaMart, a fictional retailer operating in the UAE, Saudi Arabia and UK. Business data is synthetic; database queries, numerical analysis and model training are real.
 
-**Status: requirements discovered; proposed architecture awaiting approval. Implementation has not started.** No application, trained models or benchmark results are claimed yet.
+**Current execution mode: deterministic mock planning and judging. No NVIDIA/OpenRouter calls or architecture benchmark results are claimed.** Real provider integration, Qdrant ingestion and public deployment remain outstanding.
 
-## Agreed direction
+## Working locally
 
-- Deliver revenue diagnostics first, followed by forecasting and customer inactivity prediction.
-- Use LangGraph, Supabase PostgreSQL, Qdrant Cloud, NVIDIA primary inference, OpenRouter fallback and MLflow.
-- Build a React/TypeScript analyst interface with live execution events, inspectable evidence, dark/light modes and downloadable reports.
-- Public visitors view examples; authenticated users request bounded analyses and authorized fault experiments.
-- Use strictly free tiers, with Render as the intended deployment target subject to measured resource limits.
+- Versioned PostgreSQL schemas, isolated read-only/application/checkpoint roles and two transactional migrations.
+- Reproducible four-year small dataset: 1,000 customers, 200 products, 6,000 orders and 13,745 order items at seed 42. Related payments, returns, shipments, inventory, sessions and tickets reconcile.
+- Revenue diagnostics with exact region/category decomposition, monthly charts and SQL lineage.
+- Actual forecasting candidates, three chronological validation folds, separate held-out testing, baseline selection and residual-based uncertainty.
+- Actual inactivity classifiers with point-in-time features, matured 90-day labels, purged temporal splits, calibration and retention ranking.
+- Local MLflow experiments and SHAP explanations for supported selected classifiers.
+- Parallel LangGraph workers, PostgreSQL checkpoints, selective retry, optional partial results and checkpoint resume.
+- Live durable event replay, inspectable graph/evidence, history, dark/light themes, mobile navigation and HTML/CSV/JSON downloads.
 
-## Planning documents
+## Windows setup without Docker
+
+Python 3.12 and Node 22.14 or later compatible Node 22 are required. Run from the repository root:
+
+~~~powershell
+py -3.12 -m venv .venv
+.venv/Scripts/python.exe -m pip install --require-hashes -r requirements/local.lock
+.venv/Scripts/python.exe -m pip install --no-deps -e .
+Copy-Item .env.example .env
+.venv/Scripts/python.exe scripts/install_local_postgres.py
+.venv/Scripts/python.exe scripts/local_postgres.py start
+.venv/Scripts/python.exe -m aegis.cli setup-local
+.venv/Scripts/python.exe -m aegis.cli seed
+.venv/Scripts/uvicorn.exe aegis.api:app --host 127.0.0.1 --port 8000
+~~~
+
+Skip the copy command if .env already exists. Preserve your configuration. The native installer downloads the official PostgreSQL archive, verifies its published checksum and extracts only into ignored .local. PostgreSQL listens only on 127.0.0.1:55432. Generated local credentials stay in ignored .env.local. No Windows service or administrator installation is required.
+
+In a second terminal:
+
+~~~powershell
+cd frontend
+npm ci --ignore-scripts
+npm run dev
+~~~
+
+Open http://127.0.0.1:5173. The backend is at http://127.0.0.1:8000, with /docs and /health/ready available. Local development admits the loopback owner only. Internet clients do not receive that bypass.
+
+To stop the local database, stop the API first, then run:
+
+~~~powershell
+.venv/Scripts/python.exe scripts/local_postgres.py stop
+~~~
+
+Docker Compose is an alternative local database path once Docker/WSL are available. Set LOCAL_POSTGRES_PASSWORD in ignored .env before docker compose up -d db, then configure DATABASE_ADMIN_URL locally and run setup-local/seed. Do not run native and Docker databases on port 55432 together. Container files are provided but have not been built on this Windows host; do not treat their presence as a verified deployment.
+
+## Try it
+
+- Why has revenue declined over the past 90 days?
+- Forecast sales in Saudi Arabia for the next 30 days.
+- Which customers should we prioritize for retention?
+- Why has revenue declined, forecast the next 30 days and identify inactive customers?
+
+The mock planner supports a bounded vocabulary and default windows, and shows that label explicitly. It is not arbitrary autonomous text-to-SQL. SQL templates return actual database facts rather than hardcoded answers.
+
+Set FAULT_INJECTION_ENABLED=true locally and restart the API to expose controlled fault selection. analytics_once retries only revenue; analytics_permanent exhausts its bounded budget. Optional research failure yields partial results only when independent mandatory work succeeds. Cancellation is cooperative after in-flight numerical work; hard subprocess interruption is not implemented.
+
+## Verify
+
+~~~powershell
+.venv/Scripts/pytest.exe -q
+.venv/Scripts/ruff.exe check backend tests scripts
+.venv/Scripts/mypy.exe backend/src
+.venv/Scripts/python.exe scripts/check_secrets.py
+cd frontend
+npm run build
+npm run test:e2e
+~~~
+
+Browser tests require the API/frontend to be running. Windows tests use installed Edge; Linux uses Playwright Chromium. Database tests skip explicitly when no local database is configured. Local MLflow has a dependency deprecation warning from SQLAlchemy; results still execute and log. Inspect experiments with .venv/Scripts/mlflow.exe ui --backend-store-uri sqlite:///.local/mlflow/tracking.db.
+
+Requirements locks include hashes and platform markers, resolved universally with uv 0.13.10. Install only requirements/core.lock for the runtime without optional local SHAP/MLflow/test tooling. No GPU or local LLM is required.
+
+## Design and progress
 
 | Document | Contents |
 | --- | --- |
-| [PLAN.md](./PLAN.md) | Milestones, implementation checklist and approval boundary |
-| [REQUIREMENTS.md](./REQUIREMENTS.md) | Scope, requirements and acceptance criteria |
-| [ARCHITECTURE.md](./ARCHITECTURE.md) | Agents, scheduling, persistence, API and hosting |
-| [DECISIONS.md](./DECISIONS.md) | Decisions, alternatives, model routing and dependency compatibility |
-| [DATABASE_SCHEMA.md](./DATABASE_SCHEMA.md) | Schema, metrics and synthetic generation methodology |
-| [EVALUATION_PLAN.md](./EVALUATION_PLAN.md) | ML validation, controlled experiments and benchmark reporting |
-| [SECURITY.md](./SECURITY.md) | Database roles, SQL restrictions, authentication and secrets |
+| [PLAN.md](./PLAN.md) | Verified progress, milestones and remaining work |
+| [REQUIREMENTS.md](./REQUIREMENTS.md) | Scope and acceptance criteria |
+| [ARCHITECTURE.md](./ARCHITECTURE.md) | Approved design; implementation may be incomplete |
+| [DECISIONS.md](./DECISIONS.md) | Models, reasoning verification and compatibility decisions |
+| [DATABASE_SCHEMA.md](./DATABASE_SCHEMA.md) | Target schema, metrics and data methodology |
+| [EVALUATION_PLAN.md](./EVALUATION_PLAN.md) | Planned controlled evaluation |
+| [SECURITY.md](./SECURITY.md) | Security design and verification requirements |
 
-Detailed implementation defaults are proposals until plan approval. No remote database connection, schema change or deployment has been performed.
+## Important outstanding work
 
-## Target demonstration
+NVIDIA role adapters and reasoning controls, verified free OpenRouter mappings, Kimi escalation, Qdrant indexing/reranking, full synthetic scenario coverage, five-architecture benchmarks, per-user public quotas, hosted artifact storage, resource-isolated training and public deployment remain incomplete. Campaign events and external events tables currently have no generated records. Medium-profile capacity is untested. A checkpoint interruption/resume test passes; an operating-system process-kill recovery experiment is still outstanding.
 
-> Why has revenue declined over the past three months, what is expected next quarter, and which customers should we prioritize for retention?
-
-The intended answer combines actual SQL results, deterministic statistics, evaluated model outputs and citations. Statistical associations must not be presented as proven causes.
-
-## Workflow and current limitations
-
-Commit and push verified increments to dev. Do not merge into main, force-push or commit credentials. Setup commands will be added when the corresponding components work.
-
-Provider access, reasoning controls, free fallback equivalence and cloud capacity require verification. Docker and WSL are not installed: WSL installation required administrator privileges, and a direct Docker installer attempt was blocked by the execution policy. Full training on Render Free is not guaranteed.
+Model performance is shown as measured, including weak results and baselines that win. No production availability or causal retention impact is claimed. Remote Supabase connection/modification and deployment retain separate user approval gates. Commit and push verified increments to dev; never commit secrets, merge into main or force-push.
