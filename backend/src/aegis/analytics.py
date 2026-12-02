@@ -8,7 +8,12 @@ from aegis.config import Settings
 from aegis.sqlguard import execute_sql
 
 
-def revenue(settings: Settings, dataset: dict, country: str | None = None) -> dict:
+def revenue(
+    settings: Settings,
+    dataset: dict,
+    country: str | None = None,
+    generated_query: str | None = None,
+) -> dict:
     end = date.fromisoformat(dataset["end_date"])
     current = end - timedelta(days=89)
     previous = current - timedelta(days=90)
@@ -26,7 +31,17 @@ def revenue(settings: Settings, dataset: dict, country: str | None = None) -> di
     WHERE d.dataset_version=%(dataset_version)s AND d.date BETWEEN %(previous)s AND %(end)s
     AND (%(country)s::text IS NULL OR d.country_code=%(country)s)
     GROUP BY d.country_code,c.name ORDER BY d.country_code,c.name"""
-    rows, lineage = execute_sql(settings, query, params)
+    rows, lineage = execute_sql(settings, generated_query or query, params)
+    if generated_query:
+        reference, reference_lineage = execute_sql(settings, query, params)
+        # An LLM query cannot establish its own correctness. Compare every
+        # country/category figure with the independent fixed metric contract.
+        expected_fields = {"country_code", "category", "current_aed", "previous_aed"}
+        if any(set(row) != expected_fields for row in rows) or sorted(
+            rows, key=lambda r: (r["country_code"], r["category"])
+        ) != sorted(reference, key=lambda r: (r["country_code"], r["category"])):
+            raise ValueError("GENERATED_SQL_RECONCILIATION_FAILED")
+        lineage["independent_contract_query_hash"] = reference_lineage["query_hash"]
     now = sum((r["current_aed"] for r in rows), Decimal(0))
     before = sum((r["previous_aed"] for r in rows), Decimal(0))
     contributions = [
@@ -67,7 +82,9 @@ def revenue(settings: Settings, dataset: dict, country: str | None = None) -> di
         "limitations": [
             "Accounting contributions show where the change occurred, not proven causes.",
             "Synthetic currency rates; merchandise sales exclude tax and shipping.",
-            "Mock orchestration uses predefined SQL; autonomous LLM SQL generation is not active.",
+            "LLM-generated SQL was reconciled against an independent metric-contract query."
+            if generated_query
+            else "Mock orchestration uses predefined SQL; autonomous LLM SQL generation is not active.",
         ],
         "checks": {"decomposition_reconciles": True, "source_rows_present": bool(rows)},
         "lineage": [lineage, series_lineage],

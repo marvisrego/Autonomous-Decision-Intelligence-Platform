@@ -109,3 +109,32 @@ def test_optional_fault_adds_explicit_task_and_requires_tester():
     run = Store(settings).get(response.json()["run_id"])
     assert run["status"] == "partial"
     assert run["result"]["failures"]["research"] == "INJECTED_OPTIONAL_RESEARCH"
+
+
+@pytest.mark.postgres
+def test_live_resume_requires_current_tester_entitlement_and_original_mode():
+    settings = Settings()
+    if not settings.application_database_url.get_secret_value():
+        pytest.skip("Local PostgreSQL is not configured")
+    store = Store(settings)
+    rid = store.create(
+        "resume-entitlement-owner",
+        "Diagnose revenue changes",
+        active_dataset(settings)["dataset_version"],
+        "none",
+    )
+    store.status(rid, "failed")
+    with psycopg.connect(settings.application_database_url.get_secret_value()) as conn:
+        conn.execute("UPDATE app.runs SET execution_type='real_provider' WHERE run_id=%s", (rid,))
+    app = create_app()
+    app.dependency_overrides[identity] = lambda: Identity(
+        user_id="resume-entitlement-owner", tester=False
+    )
+    app.dependency_overrides[get_settings] = lambda: settings
+    with TestClient(app) as client:
+        assert client.post(f"/api/runs/{rid}/resume").status_code == 409
+        live = settings.model_copy(update={"execution_mode": "real_provider"})
+        app.dependency_overrides[get_settings] = lambda: live
+        assert client.post(f"/api/runs/{rid}/resume").status_code == 403
+        assert client.get(f"/api/runs/{rid}").status_code == 200
+        assert client.get(f"/api/runs/{rid}/events").status_code == 200

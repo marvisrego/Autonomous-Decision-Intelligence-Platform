@@ -21,6 +21,7 @@ const ForecastChart = lazy(() =>
 type Config = {
   execution_type: string;
   environment: string;
+  database_profile: string;
   supabase_url: string;
   supabase_publishable_key: string;
   fault_injection_enabled: boolean;
@@ -32,6 +33,11 @@ type Dataset = {
   end_date: string;
   row_counts: Record<string, number>;
 };
+type PlannedTask = {
+  task_id: string;
+  capability: string;
+  dependencies?: string[];
+};
 type Event = {
   sequence: number;
   event_type: string;
@@ -41,6 +47,7 @@ type Event = {
     attempt?: number;
     status?: string;
     code?: string;
+    plan?: { tasks: PlannedTask[] };
     [key: string]: unknown;
   };
 };
@@ -98,11 +105,35 @@ type Run = {
   error_code?: string;
   created_at: string;
   result?: {
-    results: { revenue?: Revenue; forecast?: Forecast; customers?: Customers };
+    results: {
+      revenue?: Revenue;
+      forecast?: Forecast;
+      customers?: Customers;
+      research?: Research;
+    };
+    report?: {
+      claims: { task_id: string; text: string; citation_chunk_ids: string[] }[];
+      limitations: string[];
+    } | null;
+    judge?: { decision: string; explanation: string } | null;
+    review?: { decision: string; code: string; explanation: string };
     failures: Record<string, string>;
     limitations: string[];
-    plan: { tasks: { task_id: string; capability: string }[] };
+    plan: { tasks: PlannedTask[] };
   };
+};
+type Research = {
+  retrieval: string;
+  citations: {
+    chunk_id: string;
+    document_id: string;
+    version: number;
+    title: string;
+    text: string;
+    checksum: string;
+    rerank_score: number;
+  }[];
+  limitations: string[];
 };
 const money = (n: number) =>
   new Intl.NumberFormat("en-AE", { maximumFractionDigits: 0 }).format(n);
@@ -238,7 +269,10 @@ export default function App() {
       let retries = 0;
       while (!abort.signal.aborted && retries < 4) {
         try {
-          const detail = await request<Run>(`/api/runs/${runId}`);
+          const detail = await request<Run>(`/api/runs/${runId}`, {
+            signal: abort.signal,
+          });
+          if (abort.signal.aborted) return;
           setRun(detail);
           const response = await fetch(
             `/api/runs/${runId}/events?after=${cursor}`,
@@ -251,6 +285,7 @@ export default function App() {
           let buffer = "";
           while (true) {
             const { value, done } = await reader.read();
+            if (abort.signal.aborted) return;
             if (done) break;
             buffer += decoder.decode(value, { stream: true });
             const blocks = buffer.split("\n\n");
@@ -263,15 +298,23 @@ export default function App() {
               const event: Event = JSON.parse(line.slice(6));
               if (event.sequence <= cursor) continue;
               cursor = event.sequence;
-              setEvents((previous) => [...previous, event]);
+              setEvents((previous) =>
+                abort.signal.aborted ? previous : [...previous, event],
+              );
               if (event.event_type === "run_finished") {
-                const final = await request<Run>(`/api/runs/${runId}`);
+                const final = await request<Run>(`/api/runs/${runId}`, {
+                  signal: abort.signal,
+                });
+                if (abort.signal.aborted) return;
                 setRun(final);
                 void refresh();
               }
             }
           }
-          const final = await request<Run>(`/api/runs/${runId}`);
+          const final = await request<Run>(`/api/runs/${runId}`, {
+            signal: abort.signal,
+          });
+          if (abort.signal.aborted) return;
           setRun(final);
           if (!active(final.status)) return;
         } catch (e) {
@@ -342,31 +385,44 @@ export default function App() {
   };
   const results = run?.result?.results;
   const running = busy || Boolean(run && active(run.status));
-  const taskIds = run?.result?.plan.tasks.map((t) => t.task_id) || [
+  const plannedTasks =
+    run?.result?.plan.tasks ||
+    events.filter((e) => e.event_type === "run_started").at(-1)?.payload.plan
+      ?.tasks;
+  const taskIds = plannedTasks?.map((t) => t.task_id) || [
     ...new Set(
       events
         .map((e) => e.payload.task_id)
         .filter((id): id is string => Boolean(id)),
     ),
   ];
+  const liveProvider = run?.execution_type === "real_provider";
+  const acceptedTaskIds = new Set(Object.keys(results || {}));
+  const plannerDone =
+    Boolean(run?.result) || events.some((e) => e.event_type === "run_started");
   const nodes: Node[] = [
     {
       id: "planner",
       position: { x: 20, y: 90 },
-      data: { label: "Planner · mock" },
-      className: "graph-accepted",
+      data: { label: `Planner · ${liveProvider ? "NVIDIA" : "mock"}` },
+      className: plannerDone
+        ? "graph-accepted"
+        : run?.status === "failed"
+          ? "graph-failed"
+          : "graph-running",
     },
   ];
   const edges: Edge[] = [];
   taskIds.forEach((id, i) => {
     const last = events.filter((e) => e.payload.task_id === id).at(-1);
     const state =
+      acceptedTaskIds.has(id) ||
       last?.event_type === "task_succeeded" ||
       last?.event_type === "task_reused"
         ? "accepted"
         : last?.event_type === "task_started"
           ? "running"
-          : last?.event_type === "task_failed"
+          : last?.event_type === "task_failed" || run?.result?.failures[id]
             ? "failed"
             : "pending";
     nodes.push({
@@ -375,19 +431,52 @@ export default function App() {
       data: { label: `${id.charAt(0).toUpperCase() + id.slice(1)} · ${state}` },
       className: `graph-${state}`,
     });
+    const dependencies =
+      plannedTasks?.find((t) => t.task_id === id)?.dependencies || [];
+    for (const source of dependencies.length ? dependencies : ["planner"]) {
+      edges.push({
+        id: `${source}-${id}`,
+        source,
+        target: id,
+        animated: state === "running",
+      });
+    }
     edges.push({
-      id: `p-${id}`,
-      source: "planner",
-      target: id,
-      animated: state === "running",
+      id: `${id}-j`,
+      source: id,
+      target: liveProvider ? "reporter" : "judge",
     });
-    edges.push({ id: `${id}-j`, source: id, target: "judge" });
   });
+  if (liveProvider) {
+    const reportDone =
+      Boolean(run?.result?.report) ||
+      Boolean(run?.result?.review) ||
+      events.some(
+        (e) =>
+          e.event_type === "report_draft_reused" ||
+          (e.event_type === "provider_role_completed" &&
+            e.payload.role === "reporting"),
+      );
+    nodes.push({
+      id: "reporter",
+      position: { x: 500, y: 90 },
+      data: { label: `Report · NVIDIA · ${reportDone ? "ready" : "pending"}` },
+      className: reportDone ? "graph-accepted" : "",
+    });
+    edges.push({ id: "reporter-judge", source: "reporter", target: "judge" });
+  }
   nodes.push({
     id: "judge",
-    position: { x: 510, y: 90 },
-    data: { label: `Validation · ${run?.result ? "complete" : "pending"}` },
-    className: run?.result ? "graph-accepted" : "",
+    position: { x: liveProvider ? 740 : 510, y: 90 },
+    data: {
+      label: `${liveProvider ? "NVIDIA judge + checks" : "Validation"} · ${run?.result ? run.status : "pending"}`,
+    },
+    className:
+      run?.status === "failed"
+        ? "graph-failed"
+        : run?.result
+          ? "graph-accepted"
+          : "",
   });
 
   return (
@@ -625,7 +714,11 @@ export default function App() {
                       <span className={`status ${run.status}`}>
                         {run.status}
                       </span>
-                      {run.status === "interrupted" && (
+                      {(run.status === "interrupted" ||
+                        (run.status === "failed" &&
+                          !run.result?.review &&
+                          run.result?.failures.workflow &&
+                          !run.result.failures.workflow.includes("LIMIT"))) && (
                         <button
                           className="small-button"
                           onClick={async () => {
@@ -675,8 +768,12 @@ export default function App() {
                     <span className="live-dot" />
                     {run.execution_type.toUpperCase()} ORCHESTRATION{" "}
                     <span>
-                      Actual PostgreSQL queries and numerical computation. No
-                      live LLM calls.
+                      {liveProvider
+                        ? "Live NVIDIA roles, validated PostgreSQL analysis and hybrid knowledge retrieval."
+                        : "Actual PostgreSQL queries and numerical computation. No live LLM calls."}
+                      {config?.database_profile === "cloud"
+                        ? " Sources: Supabase + Qdrant."
+                        : " Sources: local PostgreSQL."}
                     </span>
                   </div>
                   <div className="tabs" role="tablist">
@@ -762,6 +859,25 @@ export default function App() {
                   )}
                   {tab === "findings" && (
                     <>
+                      {run.result?.report && (
+                        <div className="result-panel findings">
+                          <div className="chart-heading">
+                            <h3>Validated analyst briefing</h3>
+                            <span>
+                              NVIDIA · {run.result.judge?.decision || "PENDING"}
+                            </span>
+                          </div>
+                          {run.result.report.claims.map((claim, i) => (
+                            <p key={i}>
+                              <span>{String(i + 1).padStart(2, "0")}</span>
+                              {claim.text} <small>{claim.task_id}</small>
+                            </p>
+                          ))}
+                          <p className="method-note">
+                            {run.result.report.limitations.join(" ")}
+                          </p>
+                        </div>
+                      )}
                       {!run.result && (
                         <div className="pending">
                           <span className="spinner" />
@@ -773,8 +889,10 @@ export default function App() {
                           <p>
                             {active(run.status)
                               ? "Open the execution graph or event log to inspect actual progress."
-                              : run.error_code ||
-                                "No accepted outputs are available."}
+                              : run.error_code === "CLARIFICATION_REQUIRED"
+                                ? "Ask for revenue diagnostics, a 30/60/90-day forecast, customer inactivity, or an internal metric or policy definition."
+                                : run.error_code ||
+                                  "No accepted outputs are available."}
                           </p>
                         </div>
                       )}
@@ -786,6 +904,9 @@ export default function App() {
                       )}
                       {results?.customers && (
                         <CustomerPanel data={results.customers} />
+                      )}
+                      {results?.research && (
+                        <ResearchPanel data={results.research} />
                       )}
                       {run.result && (
                         <div className="limitations">
@@ -844,7 +965,11 @@ export default function App() {
               <div className="history-list">
                 {history.length ? (
                   history.map((r) => (
-                    <button key={r.run_id} onClick={() => choose(r.run_id)}>
+                    <button
+                      key={r.run_id}
+                      data-run-id={r.run_id}
+                      onClick={() => choose(r.run_id)}
+                    >
                       <span className={`status ${r.status}`}>{r.status}</span>
                       <strong>{r.question}</strong>
                       <small>
@@ -995,6 +1120,34 @@ export default function App() {
         </div>
       )}
     </div>
+  );
+}
+
+function ResearchPanel({ data }: { data: Research }) {
+  return (
+    <section className="result-panel evidence" aria-label="Retrieved knowledge">
+      <div className="chart-heading">
+        <h3>Knowledge & source citations</h3>
+        <span>DENSE + BM25 · RRF · RERANKED</span>
+      </div>
+      <p className="method-note">
+        Source text is resolved from canonical Supabase documents and checked
+        against its stored checksum.
+      </p>
+      {data.citations.map((citation) => (
+        <details key={citation.chunk_id}>
+          <summary>
+            {citation.title} · version {citation.version}
+          </summary>
+          <p>{citation.text}</p>
+          <p className="method-note">
+            Chunk: {citation.chunk_id} · Reranking score:{" "}
+            {citation.rerank_score.toFixed(3)}
+          </p>
+        </details>
+      ))}
+      <p className="method-note">{data.limitations.join(" ")}</p>
+    </section>
   );
 }
 

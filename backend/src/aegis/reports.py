@@ -13,6 +13,24 @@ def html_report(run: dict) -> str:
         f"<p>{html.escape(run['question'])}</p>",
         f"<p>Status: {html.escape(run['status'])}. Execution: {html.escape(run['execution_type'])}. All business data is synthetic.</p>",
     ]
+    briefing = result.get("report")
+    if (
+        briefing
+        and (result.get("judge") or {}).get("decision") == "PASS"
+        and run["status"] in {"completed", "partial"}
+    ):
+        parts.append("<h2>Validated analyst briefing</h2>")
+        for claim in briefing.get("claims", []):
+            parts.append(
+                "<p>"
+                + html.escape(claim["text"])
+                + "</p><small>Evidence task: "
+                + html.escape(claim["task_id"])
+                + "; citations: "
+                + html.escape(", ".join(claim.get("citation_chunk_ids", [])))
+                + "</small>"
+            )
+        parts.append("<p>" + html.escape(" ".join(briefing.get("limitations", []))) + "</p>")
     for name, value in result.get("results", {}).items():
         parts.extend(
             [

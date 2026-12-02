@@ -9,7 +9,7 @@ import json
 import random
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Literal, TypeVar
@@ -19,7 +19,7 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from aegis.config import Settings
-from aegis.provider_usage import ProviderError, ProviderUsage
+from aegis.provider_usage import ProviderError, ProviderStructuredOutputError, ProviderUsage
 
 Role = Literal[
     "classifier",
@@ -43,8 +43,27 @@ ROLE_MODELS = {
     "judge": "judge_model",
     "reporting": "worker_model",
 }
-ROLE_OUTPUT_CAPS = {"classifier": 256, "planner": 2048, "sql": 2048, "judge": 4096}
+ROLE_OUTPUT_CAPS = {"classifier": 256, "planner": 2048, "sql": 2048, "judge": 8192}
+# NVIDIA's hosted Super VL endpoint returns this internal model identifier.
+# Keep the allowlist tied to the requested model, rather than accepting arbitrary IDs.
+RESPONSE_MODEL_ALIASES = {
+    "nvidia/nemotron-3.5-super-vl-120b-a12b": {"private/nvidia/nemotron-3.5-super-120b-a12b"}
+}
 T = TypeVar("T", bound=BaseModel)
+
+
+def reasoning_parameters(model: str, reasoning: str | None) -> dict:
+    if reasoning is None:
+        return {}
+    if model == "nvidia/nemotron-3.5-super-vl-120b-a12b" and reasoning in {"off", "low", "high"}:
+        # Native controls documented by NVIDIA, not an invented token-budget mapping.
+        return {"reasoning_effort": "none" if reasoning == "off" else reasoning}
+    if (
+        model in {"nvidia/nemotron-3.5-bolt-e4b", "nvidia/nemotron-3.5-lightning-30b-a3b"}
+        and reasoning == "off"
+    ):
+        return {"chat_template_kwargs": {"enable_thinking": False}}
+    raise ProviderError("PROVIDER_REASONING_UNVERIFIED")
 
 
 @dataclass(frozen=True)
@@ -95,23 +114,23 @@ class NvidiaChat:
         *,
         reasoning: Literal["off", "low", "high"] | None,
         max_tokens: int = 2048,
+        response_schema: dict | None = None,
     ) -> Completion:
         # None is deliberate provider-default probing, never a claimed off/low/high mapping.
-        if reasoning is not None:
-            raise ProviderError("PROVIDER_REASONING_UNVERIFIED")
         if role not in ROLE_MODELS:
             raise ProviderError("PROVIDER_ROLE_UNSUPPORTED")
         model = getattr(self.settings, ROLE_MODELS[role])
+        reasoning_options = reasoning_parameters(model, reasoning)
         key = self.settings.nvidia_api_key.get_secret_value()
         try:
-            endpoint = urlsplit(self.settings.nvidia_base_url)
+            endpoint = urlsplit(self.settings.chat_url)
             port = endpoint.port
         except ValueError:
             raise ProviderError("PROVIDER_CONFIGURATION_INVALID") from None
         if (
             endpoint.scheme != "https"
             or endpoint.hostname != "integrate.api.nvidia.com"
-            or endpoint.path.rstrip("/") != "/v1"
+            or endpoint.path.rstrip("/") != "/v1/chat/completions"
             or port not in {None, 443}
             or endpoint.username
             or endpoint.password
@@ -140,8 +159,25 @@ class NvidiaChat:
             raise ProviderError("PROVIDER_INPUT_LIMIT")
         # Byte-based conservative estimate, not a verified model tokenizer count.
         reserved_tokens = input_bytes + max_tokens
-        payload = {"model": model, "messages": messages, "max_tokens": max_tokens, "stream": False}
-        url = self.settings.nvidia_base_url.rstrip("/") + "/chat/completions"
+        payload = {
+            "model": model,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "stream": False,
+            **reasoning_options,
+        }
+        if response_schema is not None:
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "aegis_response",
+                    "schema": response_schema,
+                    "strict": True,
+                },
+            }
+        if role == "classifier" and model == "nvidia/nemotron-3.5-bolt-e4b":
+            payload["temperature"] = 0
+        url = self.settings.chat_url
         deadline = time.monotonic() + self.settings.provider_timeout_seconds
         with httpx.Client(
             timeout=self.settings.provider_timeout_seconds,
@@ -183,7 +219,10 @@ class NvidiaChat:
                                     raise ProviderError("PROVIDER_RESPONSE_TOO_LARGE")
                             completion = self._parse(bytes(data), model, reservation)
                             self.usage.finish(reservation, "completed", completion.tokens)
-                            return completion
+                            return replace(
+                                completion,
+                                reasoning_applied=reasoning or "provider_default_unverified",
+                            )
                 except httpx.HTTPError:
                     self.usage.finish(reservation, "uncertain")
                     if attempt == 2:
@@ -203,8 +242,10 @@ class NvidiaChat:
             body = json.loads(data)
             choice = body["choices"][0]
             content = choice["message"]["content"]
+            if choice.get("finish_reason") == "length":
+                raise ProviderError("PROVIDER_OUTPUT_TRUNCATED")
             if (
-                body.get("model") != model
+                body.get("model") not in {model, *RESPONSE_MODEL_ALIASES.get(model, set())}
                 or choice.get("finish_reason") != "stop"
                 or choice["message"].get("refusal")
                 or not isinstance(content, str)
@@ -229,8 +270,23 @@ class NvidiaChat:
         reasoning: Literal["off", "low", "high"] | None,
         max_tokens: int = 2048,
     ) -> T:
-        completion = self.complete(rid, role, messages, reasoning=reasoning, max_tokens=max_tokens)
+        native_schema = (
+            schema.model_json_schema()
+            if getattr(self.settings, ROLE_MODELS.get(role, "planner_model"))
+            in {"nvidia/nemotron-3.5-bolt-e4b", "nvidia/nemotron-3.5-super-vl-120b-a12b"}
+            else None
+        )
+        completion = self.complete(
+            rid,
+            role,
+            messages,
+            reasoning=reasoning,
+            max_tokens=max_tokens,
+            response_schema=native_schema,
+        )
         try:
             return schema.model_validate_json(completion.content, strict=True)
-        except ValidationError:
-            raise ProviderError("PROVIDER_STRUCTURED_OUTPUT_INVALID") from None
+        except ValidationError as exc:
+            raise ProviderStructuredOutputError(
+                [dict(error) for error in exc.errors(include_input=False, include_url=False)]
+            ) from None
