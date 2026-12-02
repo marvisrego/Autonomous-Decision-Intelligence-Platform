@@ -56,11 +56,9 @@ class ProviderUsage:
                 """SELECT
                   count(*) FILTER(WHERE created_at>clock_timestamp()-interval '1 minute') AS minute_calls,
                   count(*) FILTER(WHERE run_id=%s) AS run_calls,
-                  COALESCE(sum(GREATEST(reserved_tokens,COALESCE(tokens,0))) FILTER(WHERE run_id=%s),0) AS run_tokens,
-                  COALESCE(sum(GREATEST(reserved_tokens,COALESCE(tokens,0))) FILTER(WHERE created_at>=date_trunc('day',clock_timestamp())),0) AS day_tokens,
                   count(*) FILTER(WHERE provider='openrouter' AND created_at>=date_trunc('day',clock_timestamp())) AS fallback_calls
                 FROM app.provider_usage""",
-                (rid, rid),
+                (rid,),
             ).fetchone()
             assert counts is not None
             limits = [
@@ -68,14 +66,6 @@ class ProviderUsage:
                 (
                     counts["run_calls"] >= self.settings.max_provider_calls_per_run,
                     "PROVIDER_RUN_CALL_LIMIT",
-                ),
-                (
-                    counts["run_tokens"] + tokens > self.settings.max_provider_tokens_per_run,
-                    "PROVIDER_RUN_TOKEN_LIMIT",
-                ),
-                (
-                    counts["day_tokens"] + tokens > self.settings.max_provider_daily_tokens,
-                    "PROVIDER_DAILY_TOKEN_LIMIT",
                 ),
                 (
                     provider == "openrouter"

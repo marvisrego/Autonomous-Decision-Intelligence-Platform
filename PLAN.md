@@ -1,6 +1,6 @@
 # Delivery plan
 
-Status: architecture approved by user on 2026-12-01; implementation in progress. Updated 2026-12-01.
+Status: architecture approved by user on 2026-12-01; implementation in progress. Updated 2026-12-02. Later continuation entries supersede earlier historical implementation snapshots.
 
 ## Objective
 
@@ -140,3 +140,14 @@ On 2026-12-02 the owner explicitly authorized uploads to the configured Supabase
 Real role routing, supported native reasoning controls, bounded generated revenue SQL with independent country/category/window reconciliation, reporting, citation correction and semantic judging are implemented. All four tools in the combined workflow ran against cloud data, and checkpoint recovery reused successful work and a saved draft. Manual content review found an inactive-count misinterpretation that the model judge falsely accepted; that combined briefing is withheld, with original evidence retained. A targeted population guard and explicit summary definitions now address that error class; stronger semantic evaluation remains open. The fresh browser-submitted knowledge question passed content review. Initial provider/schema/citation failures and an exhausted-budget run remain recorded. This does not complete public deployment, five-architecture evaluation, all fault classes, resource isolation or statistical validation work. Automatic reserved headroom for the judge/report remains open.
 
 Current verification: 120 backend tests, frontend production build, the existing browser regressions and new provider/history race coverage passed. Actual cloud role denials, private-table RLS, canonical checksums, both vector types and idempotent uploads were checked. Remote targets are approved only as recorded in the handoff; deployment still needs separate approval. The revised combined-report population guard is unit-tested and still needs another live combined run after budget headroom is available. Changed-corpus/model reindexing also needs a namespace-aware point-ID path before knowledge updates.
+
+### Reporting and recovery continuation
+
+- Removed aggregate NVIDIA token caps after the owner clarified that the account allowance is 40 RPM; retained the shared 30 RPM ceiling, bounded call counts, per-request context/output bounds and usage telemetry.
+- Added task-scoped report fact references, exact source-sentence checks, rejected-draft audit artifacts, duplicate-task rejection, broader population guards, and question-aware semantic review. Added forecast point totals/windows to the report context without summing daily uncertainty bounds.
+- Preserved evaluation failures: a question-aware judge correctly rejected a missing forecast value; another judge falsely accepted a generic research citation without the requested definitions. Manual review withheld that briefing, and a new substantive research-content guard addresses that observed failure class. This is not general semantic proof.
+- Added corpus/model-aware Qdrant point namespaces, independent canonical chunk resolution, compatible legacy reads and in-memory idempotence/tamper tests. No cloud reindex was performed.
+- Verified actual OS process-kill recovery after accepted SQL and before judging, with the same accepted artifact and exactly one SQL task start. In-flight numerical termination remains open.
+- Customer-disjoint evaluation, remaining synthetic scenarios, broader retrieval relevance/outage evaluation, five-architecture/matched-model benchmarks, hosted authentication/admission, resource isolation and deployment remain outstanding.
+
+Verification of this increment: 160 local backend tests, five local browser regressions, frontend build/format and lint/types/dependency/secret checks passed. Implementation commit ec4487f also passed Ubuntu CI with 160 backend and five browser tests. After an explicit reused-evidence report revalidation, fresh browser run c4f3d597-aed3-4527-9212-416e6ca7889a completed real classification/planning, four newly executed tools, reporting and judging; each tool started once, no accepted artifacts/drafts were reused, and the final briefing passed content review. This completes the targeted fresh combined-workflow revalidation, while the wider evaluation and deployment milestones remain open.

@@ -117,3 +117,23 @@ def test_admission_and_ownership(settings):
         assert store.cancel(rid, "test-admission") is True
     finally:
         store.status(rid, "cancelled")
+
+
+def test_rejected_reporting_artifacts_remain_auditable_without_becoming_accepted(settings):
+    dataset = active_dataset(settings)
+    store = Store(settings)
+    rid = store.create(
+        "rejected-report-test", "Revenue analysis", dataset["dataset_version"], "none"
+    )
+    try:
+        artifact = store.artifact(
+            rid,
+            "reporting_rejected",
+            {"kind": "rejected_report", "code": "REAL_REPORT_UNBOUND_NUMBER"},
+            validated=False,
+        )
+        assert store.accepted_task(rid, "reporting_rejected") is None
+        assert store.read_artifact(artifact["artifact_id"], "rejected-report-test") is not None
+        assert store.read_artifact(artifact["artifact_id"], "another-owner") is None
+    finally:
+        store.status(rid, "failed", error="REJECTED_REPORT_TEST")

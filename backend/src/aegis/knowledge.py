@@ -5,7 +5,7 @@ import json
 import re
 from collections import Counter
 from pathlib import Path
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import psycopg
 from qdrant_client import QdrantClient, models
@@ -18,6 +18,19 @@ from aegis.retrieval_provider import NvidiaRetrieval
 
 def checksum(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def index_namespace(corpus_checksum: str, embedding_model: str) -> str:
+    identity = json.dumps([corpus_checksum, embedding_model, 2048], separators=(",", ":"))
+    return "aegis-knowledge-v2-" + checksum(identity)
+
+
+def point_id(namespace: str, chunk_id: str) -> str:
+    # Canonical chunk IDs identify source text; vector IDs identify one index's
+    # representation of that text. Existing legacy indexes remain readable.
+    if not namespace.startswith("aegis-knowledge-v2-"):
+        return chunk_id
+    return str(uuid5(NAMESPACE_URL, "aegis/vector/" + namespace + "/" + chunk_id))
 
 
 def corpus(root: Path = Path("knowledge")) -> tuple[str, list[dict], list[dict]]:
@@ -117,7 +130,7 @@ class Knowledge:
 
     def ingest(self, rid: str, admin_url: str, root: Path = Path("knowledge")) -> dict:
         digest, documents, chunks = corpus(root)
-        namespace = "aegis-knowledge-" + digest[:16]
+        namespace = index_namespace(digest, self.settings.embedding_model)
         client = self.client()
         try:
             self.validate_collection(client)
@@ -154,17 +167,18 @@ class Knowledge:
             )
             indexed = client.retrieve(
                 self.settings.qdrant_collection,
-                [c["chunk_id"] for c in chunks],
+                [point_id(namespace, c["chunk_id"]) for c in chunks],
                 with_payload=True,
                 with_vectors=False,
             )
             present = {str(p.id): p.payload for p in indexed}
             missing = []
             for chunk in chunks:
-                existing = present.get(chunk["chunk_id"])
+                existing = present.get(point_id(namespace, chunk["chunk_id"]))
                 if existing is not None:
                     if (
                         existing.get("namespace") != namespace
+                        or existing.get("chunk_id") != chunk["chunk_id"]
                         or existing.get("checksum") != chunk["checksum"]
                         or existing.get("embedding_model") != self.settings.embedding_model
                     ):
@@ -180,7 +194,7 @@ class Knowledge:
                     self.settings.qdrant_collection,
                     points=[
                         models.PointStruct(
-                            id=chunk["chunk_id"],
+                            id=point_id(namespace, chunk["chunk_id"]),
                             vector={"dense": vector, "bm25": sparse(chunk["text"], average)},
                             payload={
                                 "namespace": namespace,
@@ -226,7 +240,8 @@ class Knowledge:
             raise ValueError("KNOWLEDGE_QUERY_LIMIT")
         with connection(self.settings) as conn:
             index = conn.execute(
-                "SELECT * FROM app.knowledge_indexes ORDER BY updated_at DESC LIMIT 1"
+                "SELECT * FROM app.knowledge_indexes WHERE embedding_model=%s AND dimensions=2048 ORDER BY updated_at DESC LIMIT 1",
+                (self.settings.embedding_model,),
             ).fetchone()
         if (
             not index
@@ -260,7 +275,22 @@ class Knowledge:
             client.close()
         if not hits:
             raise ValueError("KNOWLEDGE_NO_MATCHES")
-        ids = [str(hit.id) for hit in hits]
+        ids = []
+        for hit in hits:
+            payload = hit.payload or {}
+            cid = payload.get("chunk_id")
+            if (
+                not isinstance(cid, str)
+                or payload.get("namespace") != index["namespace"]
+                or payload.get("embedding_model") != index["embedding_model"]
+                or str(hit.id) != point_id(index["namespace"], cid)
+            ):
+                raise ValueError("KNOWLEDGE_CITATION_INTEGRITY_FAILED")
+            try:
+                UUID(cid)
+            except ValueError:
+                raise ValueError("KNOWLEDGE_CITATION_INTEGRITY_FAILED") from None
+            ids.append(cid)
         with connection(self.settings) as conn:
             rows = conn.execute(
                 "SELECT c.*,d.title FROM knowledge.chunks c JOIN knowledge.documents d ON d.document_id=c.document_id AND d.version=c.document_version WHERE c.chunk_id=ANY(%s::uuid[])",
@@ -268,8 +298,8 @@ class Knowledge:
             ).fetchall()
         canonical = {str(row["chunk_id"]): row for row in rows}
         ordered = []
-        for hit in hits:
-            row = canonical.get(str(hit.id))
+        for hit, cid in zip(hits, ids, strict=True):
+            row = canonical.get(cid)
             if (
                 not row
                 or not hit.payload

@@ -63,7 +63,7 @@ Supabase Auth issues sessions; backend validates signature, issuer, audience and
 
 Public examples are immutable reviewed exports with explicit synthetic/precomputed labels. Authenticated execution still has per-user and global limits; authentication alone does not protect shared provider quotas. Initially allowlist demo executors until abuse controls are verified. Fault injection additionally requires a tester/admin entitlement; being signed in is insufficient.
 
-Use one global run lease, per-user admission limits, request-size limits, bounded queue length, provider token/call budgets and persistent daily counters. Deny requests after limits; never increase quota or buy credits automatically. Rate limits survive backend restart through database state.
+Use one global run lease, per-user admission limits, request-size limits, bounded queue length, provider rate/call budgets and persistent usage counters. NVIDIA token estimates are telemetry, without aggregate daily or per-run token caps; the owner reports a 40 RPM allowance and the app shares a 30 RPM ceiling across all roles. Per-request context/output bounds remain. Deny requests after applicable limits; never increase quota or buy credits automatically. Rate limits survive backend restart through database state.
 
 ## Prompt injection and reporting integrity
 

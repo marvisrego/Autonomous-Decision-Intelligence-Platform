@@ -75,14 +75,13 @@ def test_minute_budget_is_shared_across_roles_and_providers(ledger):
         ProviderUsage(settings).reserve(rid, "openrouter", "judge", "test-model", 128)
 
 
-def test_token_estimates_are_retained_and_higher_actuals_count(ledger):
+def test_token_usage_is_recorded_without_a_per_run_token_cap(ledger):
     settings, conn, rid = ledger
-    settings.max_provider_tokens_per_run = 1024
     usage = ProviderUsage(settings)
     reservation = usage.reserve(rid, "nvidia", "planner", "test-model", 512)
     usage.finish(reservation, "completed", 900)
-    with pytest.raises(ProviderBudgetExceeded, match="RUN_TOKEN_LIMIT"):
-        usage.reserve(rid, "nvidia", "judge", "test-model", 125)
+    # More than the former per-run cap is allowed; RPM/call limits still apply.
+    usage.reserve(rid, "nvidia", "judge", "test-model", 1000000)
     assert (
         conn.execute(
             "SELECT reserved_tokens FROM app.provider_usage WHERE reservation_id=%s", (reservation,)
@@ -104,16 +103,18 @@ def test_fallback_daily_budget_is_global_and_failures_consume_it(ledger):
         ProviderUsage(settings).reserve(rid, "openrouter", "judge", "test-model", 128)
 
 
-def test_daily_token_budget_includes_unknown_and_other_runs(ledger):
+def test_large_daily_usage_and_unknown_calls_do_not_block_other_runs(ledger):
     settings, conn, rid = ledger
     other_run = insert_run(conn)
-    ProviderUsage(settings).reserve(other_run, "nvidia", "planner", "test-model", 1024)
+    reservation = ProviderUsage(settings).reserve(
+        other_run, "nvidia", "planner", "test-model", 1000000
+    )
+    ProviderUsage(settings).finish(reservation, "uncertain")
     baseline = conn.execute(
         "SELECT sum(GREATEST(reserved_tokens,COALESCE(tokens,0))) AS n FROM app.provider_usage WHERE created_at>=date_trunc('day',clock_timestamp())"
     ).fetchone()["n"]
-    settings.max_provider_daily_tokens = int(baseline)
-    with pytest.raises(ProviderBudgetExceeded, match="DAILY_TOKEN_LIMIT"):
-        ProviderUsage(settings).reserve(rid, "nvidia", "planner", "test-model", 1)
+    assert int(baseline) >= 1000000
+    ProviderUsage(settings).reserve(rid, "nvidia", "planner", "test-model", 1000000)
 
 
 @pytest.mark.parametrize(
