@@ -124,3 +124,11 @@ The console completes revenue, forecasting and inactivity tasks in parallel thro
 Forecast candidates include naive, seasonal naive, exponential smoothing and Random Forest. Inactivity candidates include prevalence, Logistic Regression and Random Forest. Held-out metrics, local MLflow and sampled SHAP have executed; XGBoost/SARIMA, customer-disjoint evaluation and broader scenario coverage remain open. Weak measured metrics are shown without promoting an unsupported performance claim.
 
 Frontend production build and desktop/mobile browser interactions passed. Native code is linted/typed, role/security/graph/API/generation tests pass. Real provider adapters, Qdrant, production abuse controls, remote artifact storage, complete fault isolation and five-architecture evaluation are not complete. This is a working local slice, not completion of M1-M10 in full.
+
+### Continuation on 2026-12-02
+
+The inherited optional-fault task, checkpoint-resume UI, historical stream restart and combined forecasting/customer browser test were verified (36 backend tests, three browser tests) and pushed to dev as 1c6379c.
+
+Added a standalone NVIDIA compatibility transport and local probe command, role model routing, bounded retries/deadline, safe failure codes, local structured-output validation and persistent shared usage reservations in schema migration 3. Reservations enforce global requests/minute and daily token estimates, per-run call/token estimates and the future OpenRouter daily cap, including failures and uncertain consumption. This is an infrastructure increment: no authenticated provider call has run, reasoning mappings remain unverified, the real analysis API remains disabled, and OpenRouter has no enabled route. Admission-time judge/reporting headroom, verified model tokenization, public per-user quotas and engine integration remain open. The core provider checklist is intentionally still incomplete.
+
+Verification for the provider increment: 81 backend tests passed on the real local PostgreSQL, including concurrent reservations; Ruff lint/format, mypy, dependency and source secret checks passed. Migration setup reran successfully. The preceding fix commit also passed Ubuntu CI. No live provider compatibility or free-account allowance is claimed from offline tests.

@@ -2,7 +2,7 @@
 
 from psycopg import Connection, sql
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # key specification, data columns, references (column, referenced table, key)
 TABLES: dict[str, tuple[str, str, list[tuple[str, str, str]]]] = {
@@ -274,7 +274,7 @@ def _migrate_v1(conn: Connection) -> bool:
     return True
 
 
-def migrate(conn: Connection) -> bool:
+def _migrate_v2(conn: Connection) -> bool:
     changed = _migrate_v1(conn)
     if conn.execute("SELECT 1 FROM app.schema_migrations WHERE version=2").fetchone():
         return changed
@@ -311,4 +311,24 @@ def migrate(conn: Connection) -> bool:
             )
         )
     conn.execute("INSERT INTO app.schema_migrations(version) VALUES (2)")
+    return True
+
+
+def migrate(conn: Connection) -> bool:
+    changed = _migrate_v2(conn)
+    if conn.execute("SELECT 1 FROM app.schema_migrations WHERE version=3").fetchone():
+        return changed
+    conn.execute("""
+        ALTER TABLE app.provider_usage
+          ADD COLUMN role text,
+          ADD COLUMN model text,
+          ADD COLUMN reserved_tokens int NOT NULL DEFAULT 0 CHECK(reserved_tokens>=0);
+        CREATE INDEX provider_usage_created_idx ON app.provider_usage(created_at);
+        CREATE INDEX provider_usage_run_idx ON app.provider_usage(run_id);
+        COMMENT ON COLUMN app.provider_usage.reserved_tokens IS
+          'Conservative pre-dispatch token estimate; retained after failures or interruption.';
+        COMMENT ON COLUMN app.provider_usage.tokens IS
+          'Reported actual usage when available, otherwise unknown; no prompt or response content.';
+        INSERT INTO app.schema_migrations(version) VALUES (3);
+    """)
     return True

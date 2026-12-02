@@ -8,7 +8,7 @@ A working local analyst console for NovaMart, a fictional retailer operating in 
 
 ## Working locally
 
-- Versioned PostgreSQL schemas, isolated read-only/application/checkpoint roles and two transactional migrations.
+- Versioned PostgreSQL schemas, isolated read-only/application/checkpoint roles and three transactional migrations.
 - Reproducible four-year small dataset: 1,000 customers, 200 products, 6,000 orders and 13,745 order items at seed 42. Related payments, returns, shipments, inventory, sessions and tickets reconcile.
 - Revenue diagnostics with exact region/category decomposition, monthly charts and SQL lineage.
 - Actual forecasting candidates, three chronological validation folds, separate held-out testing, baseline selection and residual-based uncertainty.
@@ -94,6 +94,25 @@ Requirements locks include hashes and platform markers, resolved universally wit
 
 ## Important outstanding work
 
-NVIDIA role adapters and reasoning controls, verified free OpenRouter mappings, Kimi escalation, Qdrant indexing/reranking, full synthetic scenario coverage, five-architecture benchmarks, per-user public quotas, hosted artifact storage, resource-isolated training and public deployment remain incomplete. Campaign events and external events tables currently have no generated records. Medium-profile capacity is untested. A checkpoint interruption/resume test passes; an operating-system process-kill recovery experiment is still outstanding.
+NVIDIA analysis integration and reasoning controls, verified free OpenRouter mappings, Kimi escalation, Qdrant indexing/reranking, full synthetic scenario coverage, five-architecture benchmarks, per-user public quotas, hosted artifact storage, resource-isolated training and public deployment remain incomplete. Campaign events and external events tables currently have no generated records. Medium-profile capacity is untested. A checkpoint interruption/resume test passes; an operating-system process-kill recovery experiment is still outstanding.
 
 Model performance is shown as measured, including weak results and baselines that win. No production availability or causal retention impact is claimed. Remote Supabase connection/modification and deployment retain separate user approval gates. Commit and push verified increments to dev; never commit secrets, merge into main or force-push.
+
+## NVIDIA compatibility transport
+
+The standalone [NVIDIA transport](./backend/src/aegis/nvidia.py) routes configured role models, validates JSON locally, bounds input/output/response sizes, and permits at most three attempts within a shared deadline. It accepts only the configured NVIDIA HTTPS integration endpoint, does not follow redirects, and does not implement OpenRouter fallback. Offline HTTP transport tests exercise these behaviors; authenticated NVIDIA access has not been verified.
+
+[Provider usage](./backend/src/aegis/provider_usage.py) reserves every attempt in PostgreSQL before dispatch. One transaction lock enforces a shared requests/minute ceiling, calls/run, token reservations/run, global daily token reservations and a global OpenRouter daily ceiling for future adapters. Reservations survive new runtime instances. Failed calls and unknown consumption after interruption retain their reservations. Actual reported usage is recorded separately; larger actual counts are included in subsequent admission decisions. Input UTF-8 bytes plus framing allowance and output cap supply a conservative estimate, not a verified model tokenizer count. Admission-time capacity reserved for judging/reporting and per-user public quotas remain outstanding.
+
+Defaults are 30 shared requests/minute, 20 attempts/run, 65,536 reserved tokens/run, 250,000 reserved tokens/day and 10 OpenRouter requests/day. These are project limits, not verified account allowances. The 60-second transport deadline includes retries/backoff; network reads also have timeouts. A long Retry-After ends the call instead of retrying early. No request bodies, upstream error bodies, credentials or private reasoning are written to the usage ledger.
+
+After filling the existing blank NVIDIA configuration locally, a deliberately small probe can verify a configured role against the real service:
+
+~~~powershell
+.venv/Scripts/python.exe -m aegis.cli setup-local
+.venv/Scripts/python.exe -m aegis.provider_probe --role classifier
+~~~
+
+The first command applies pending local schema migrations without reseeding or replacing credentials. The probe requires all configured role models, a local application/business database and available admission/usage budget. It sends only a fixed JSON compatibility question and records safe metadata under a separate probe owner. It scopes real-provider configuration to that command and leaves the console in its existing execution mode. `--role` selects another configured role; it never changes model assignment. Use the owner's free NVIDIA endpoint configuration; this does not verify billing/account allowances.
+
+Probes explicitly use unverified provider-default reasoning. Requested off/low/high settings fail before dispatch until model-specific mappings have been verified. JSON success establishes basic response compatibility only; it does not establish native schema guarantees, reasoning control, autonomous SQL quality or end-to-end analysis. The API still rejects real-provider analyses and never substitutes mock planning.

@@ -40,6 +40,11 @@ class Settings(BaseSettings):
     max_query_rows: int = Field(default=10000, ge=1, le=10000)
     query_timeout_ms: int = Field(default=10000, ge=100, le=15000)
     max_provider_rpm: int = Field(default=30, ge=1, le=40)
+    max_provider_calls_per_run: int = Field(default=20, ge=1, le=40)
+    max_provider_tokens_per_run: int = Field(default=65536, ge=1024, le=262144)
+    max_provider_daily_tokens: int = Field(default=250000, ge=1024, le=1000000)
+    max_openrouter_daily_calls: int = Field(default=10, ge=0, le=10)
+    provider_timeout_seconds: float = Field(default=60, ge=1, le=90)
     fault_injection_enabled: bool = False
 
     @model_validator(mode="after")
