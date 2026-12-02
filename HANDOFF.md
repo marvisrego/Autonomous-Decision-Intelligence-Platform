@@ -2,6 +2,32 @@
 
 Updated: 2026-12-02, Asia/Dubai. Read this before continuing in a new session.
 
+## Continuation correction: provider limits and pending reporting changes
+
+The owner explicitly clarified that NVIDIA has a 40 RPM limit, with no aggregate token allowance. Removed the app-imposed daily and per-run token caps from runtime settings, dispatch checks and the example configuration. Token estimates, actual usage and uncertain-call records remain telemetry; historical cap/headroom instructions below are superseded. Keep the shared 30 RPM ceiling below the reported 40 RPM, bounded retries, call-count safeguards and per-request context/output bounds. Do not block live verification based on the former 250,000/day or 65,536/run token caps. Existing ignored environment entries for those removed settings have no runtime effect.
+
+The owner authorized engineering continuation. This section supersedes the older documentation-only entry point and historical next-step/cap instructions below. The platform remains in development.
+
+Implemented this continuation:
+
+- Numerical report references resolve exact task-scoped facts. Unbound digit literals, malformed/null/cross-task references and duplicate claims fail. Exact complete sentences copied from supplied limitations or cited source text may retain numeric definitions. The scoring-population guard checks claims from all tasks and limitations. Research claims require substantive cited source text. These are bounded checks, not a proof of semantic correctness; number words, units, interpretation and question coverage still require model/content review.
+- Forecast reporting includes a deterministic point total and window; daily interval bounds are not added into a horizon-total interval. Revenue reporting includes computed country contributions. Semantic review receives the original question and a question_addressed verdict. One semantic report correction is allowed, persisted across draft reuse; both rejected hard-check drafts and semantic verdicts are auditable and excluded from accepted-task lookup.
+- New ingestion uses full corpus/model/dimension namespaces and separate Qdrant point/canonical chunk IDs. Legacy indexes remain readable. In-memory tests cover idempotence, changed corpus/model versions, canonical resolution and tampered metadata/point IDs. No cloud reindex, reseed, new migration or collection replacement occurred.
+- An actual OS process-kill test passes after accepted SQL and before judging. A fresh process context resumes the PostgreSQL checkpoint with the same artifact and exactly one SQL task start. This uses mock orchestration with real local SQL/checkpoints; in-flight numerical termination and real-provider process-kill recovery remain unverified.
+
+Latest local validation: **160 backend tests passed**, including actual local PostgreSQL, process-kill recovery and correction-dispatch failure/resume. **Five Edge Playwright regressions passed** (mock/local orchestration and a provider-history fixture, separate from live validation). Ruff lint/format, mypy, dependency checks, source secret checks, frontend type/build and formatting checks passed. The reviewed live briefing renders in browser history and its HTML export returned HTTP 200 with the verified forecast and scoring definition. Existing MLflow SQLAlchemy and frontend bundler warnings remain. Browser inspection also showed duplicate Supabase-client warnings; actual hosted login remains pending.
+
+Live evaluation cases from this continuation:
+
+- `3c8d1937-0ff3-4f2a-a001-a7c62a7d6d82`: all four tools accepted; reporting repairs/resumes preserved them. A question-aware model judge correctly rejected omission of the forecast value. Remains failed.
+- `b8d097bd-f47c-4eb7-9a66-9384a61fea19`: all tools accepted and model judge PASS, but manual review found a generic research claim that cited guides without explaining requested definitions. Briefing withheld; failed / REPORT_QUESTION_REVIEW_REQUIRED, append-only report_review_failed event, original draft/verdict preserved. Do not cite its former PASS as a successful complete briefing.
+- `8581b42c-87fb-4197-ae7d-3796d062adea`: fresh real classification/planning, SQL, training, hybrid retrieval; four tools accepted. Semantic review rejected missing research/country coverage. Remains failed with its verdict retained.
+- `fd0c45b0-e8ff-4cf9-902b-c4ffd12d75bb`: **completed reporting revalidation with model PASS / question_addressed=true and subsequent content review**. It explicitly imported the accepted outputs from the previous run for the identical question, dataset, country scope and horizon; accepted_evidence_imported events record original artifact IDs. Four tools were reused, with no new numerical training, classification/planning or retrieval claimed for this evaluation. The final briefing includes country contributions, AED 24,800.4224925 forecast over 2026-01-01..2026-01-30, WAPE 0.66865047143069, 400 customers eligible for scoring with unknown current inactivity, ROC AUC 0.5285714285714286, and canonical revenue/inactivity definitions. This demonstrates the repaired report on reused evidence, not an architecture benchmark or general hallucination guarantee. The semantic correction loop is regression-tested; this final live evaluation passed without needing that loop.
+
+Local API was restarted with AEGIS_RUNTIME_PROFILE=cloud and frontend on 5173; PostgreSQL remains on 55432. Recheck processes after a session change. ARTIFACT_ROOT remains artifacts. No deployment was performed.
+
+Next: run a completely fresh end-to-end workflow under the final reporting contracts, broaden question/retrieval/outage evaluation, complete customer-disjoint/leakage/calibration and scenario evaluations, five-architecture/matched-model benchmarks, resource isolation, hosted authentication/admission and durable artifact requirements. Preserve all failed cases and truthful weak metrics. Deployment remains separately authorized. Follow the established dev-only commit/push workflow, without force-pushing or merging main.
+
 ## New-session entry point: current status and resume facts
 
 This section is authoritative over the chronological notes below. **The full platform is not finished.** The user explicitly challenged that distinction and was told the uploads/integration are complete, while combined reporting correctness, broader evaluation, production safeguards and deployment are unfinished. Do not describe the project as complete, production-ready or publicly deployed.
@@ -296,7 +322,7 @@ Use http://127.0.0.1:5173 and API http://127.0.0.1:8000. Avoid adding -- --port 
 Verification from root, with database running:
 
 ~~~powershell
-.venv/Scripts/pytest.exe -q
+.venv/Scripts/pytest.exe -q --tb=no
 .venv/Scripts/ruff.exe check backend tests scripts
 .venv/Scripts/ruff.exe format --check backend tests scripts
 .venv/Scripts/mypy.exe backend/src

@@ -127,7 +127,9 @@ class Store:
         row = self.get(rid)
         return bool(row and row["cancel_requested"])
 
-    def artifact(self, rid: str, task_id: str, value: dict, attempt: int = 1) -> dict:
+    def artifact(
+        self, rid: str, task_id: str, value: dict, attempt: int = 1, *, validated: bool = True
+    ) -> dict:
         content = json.dumps(value, default=json_default, sort_keys=True, allow_nan=False).encode()
         checksum = hashlib.sha256(content).hexdigest()
         aid = str(uuid4())
@@ -147,7 +149,7 @@ class Store:
                     checksum,
                     checksum,
                     str(destination.relative_to(root)),
-                    Jsonb({"kind": value.get("kind"), "validated": True}),
+                    Jsonb({"kind": value.get("kind"), "validated": validated}),
                 ),
             ).fetchone()
             if not row:

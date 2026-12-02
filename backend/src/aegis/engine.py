@@ -259,6 +259,7 @@ class Engine:
                 {
                     "decision": semantic_judge["decision"],
                     "report_claims_valid": semantic_judge["report_claims_valid"],
+                    "question_addressed": semantic_judge["question_addressed"],
                 },
             )
         result = {

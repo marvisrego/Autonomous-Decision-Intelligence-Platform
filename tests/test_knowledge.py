@@ -5,7 +5,7 @@ import httpx
 import pytest
 from aegis import knowledge
 from aegis.config import Settings
-from aegis.knowledge import Knowledge, checksum, corpus, sparse
+from aegis.knowledge import Knowledge, checksum, corpus, index_namespace, point_id, sparse
 from aegis.provider_usage import ProviderError
 from aegis.retrieval_provider import NvidiaRetrieval
 from qdrant_client import QdrantClient, models
@@ -63,6 +63,87 @@ def test_sparse_tokens_are_stable_unicode_aware_and_length_normalized():
     )
     with pytest.raises(ValueError, match="NO_TOKENS"):
         sparse("!!!")
+
+
+def test_vector_ids_separate_corpus_and_model_versions_from_canonical_chunks():
+    cid = str(uuid4())
+    first = index_namespace("corpus-one", "model-one")
+    changed_corpus = index_namespace("corpus-two", "model-one")
+    changed_model = index_namespace("corpus-one", "model-two")
+    assert first == index_namespace("corpus-one", "model-one")
+    assert len({point_id(ns, cid) for ns in [first, changed_corpus, changed_model]}) == 3
+    assert point_id(first, cid) != cid
+    assert point_id(first, cid) == point_id(first, cid)
+    assert point_id("aegis-knowledge-legacy", cid) == cid
+
+
+def test_reindexing_is_idempotent_and_preserves_other_corpus_and_model_points(
+    monkeypatch, tmp_path
+):
+    config = settings()
+    source = tmp_path / "knowledge"
+    source.mkdir()
+    (source / "first.md").write_text("# Revenue\nRefunds reduce revenue.", encoding="utf-8")
+    (source / "second.md").write_text("# Customers\nRisk is a prediction.", encoding="utf-8")
+    client = QdrantClient(":memory:")
+    client.create_collection(
+        "test",
+        vectors_config={"dense": models.VectorParams(size=2048, distance=models.Distance.COSINE)},
+        sparse_vectors_config={"bm25": models.SparseVectorParams(modifier=models.Modifier.IDF)},
+    )
+    # Keep the in-memory collection across independently constructed indexers.
+    monkeypatch.setattr(client, "close", lambda: None)
+    monkeypatch.setattr(client, "create_payload_index", lambda *args, **kwargs: None)
+    monkeypatch.setattr(Knowledge, "client", lambda _: client)
+
+    class Connection:
+        def execute(self, *args):
+            pass
+
+    @contextmanager
+    def connect(*args, **kwargs):
+        yield Connection()
+
+    calls = []
+
+    class Provider:
+        def __init__(self, *args):
+            pass
+
+        def embed(self, rid, texts, mode):
+            calls.extend(texts)
+            assert mode == "passage"
+            return [[1.0] + [0.0] * 2047 for _ in texts]
+
+    monkeypatch.setattr(knowledge.psycopg, "connect", connect)
+    monkeypatch.setattr(knowledge, "connection", connect)
+    monkeypatch.setattr(knowledge, "NvidiaRetrieval", Provider)
+    first = Knowledge(config).ingest("run", "unused", source)
+    assert first["new_embeddings"] == 2
+    assert Knowledge(config).ingest("run", "unused", source)["new_embeddings"] == 0
+    config.embedding_model = "second-embedding-model"
+    second = Knowledge(config).ingest("run", "unused", source)
+    (source / "first.md").write_text("# Revenue\nAn updated policy.", encoding="utf-8")
+    third = Knowledge(config).ingest("run", "unused", source)
+    assert len({r["namespace"] for r in [first, second, third]}) == 3
+    assert len(calls) == 6
+    assert client.count("test", exact=True).count == 6
+    # The unchanged customer chunk is present in each independent namespace.
+    for result in [first, second, third]:
+        assert (
+            client.count(
+                "test",
+                count_filter=models.Filter(
+                    must=[
+                        models.FieldCondition(
+                            key="namespace", match=models.MatchValue(value=result["namespace"])
+                        )
+                    ]
+                ),
+                exact=True,
+            ).count
+            == 2
+        )
 
 
 def test_embedding_uses_passage_mode_and_reorders_batch_indices():
@@ -135,8 +216,11 @@ def test_reranking_rejects_missing_duplicate_or_nonfinite_indices(rankings):
         provider.rerank("run", "query", ["first", "second"])
 
 
-@pytest.mark.parametrize("tamper", [False, True])
-def test_hybrid_search_filters_namespace_and_checks_canonical_citations(monkeypatch, tamper):
+@pytest.mark.parametrize("tamper", [False, True, "chunk", "model", "point"])
+@pytest.mark.parametrize("versioned", [False, True])
+def test_hybrid_search_filters_namespace_and_checks_canonical_citations(
+    monkeypatch, tamper, versioned
+):
     config = settings()
     client = QdrantClient(":memory:")
     client.create_collection(
@@ -145,17 +229,22 @@ def test_hybrid_search_filters_namespace_and_checks_canonical_citations(monkeypa
         sparse_vectors_config={"bm25": models.SparseVectorParams(modifier=models.Modifier.IDF)},
     )
     cid = str(uuid4())
+    namespace = index_namespace("corpus-one", config.embedding_model) if versioned else "active"
     text = "Revenue refunds reduce sales on the refund date."
     vector = [1.0] + [0.0] * 2047
     client.upsert(
         "test",
         [
             models.PointStruct(
-                id=cid,
+                id=str(uuid4()) if tamper == "point" else point_id(namespace, cid),
                 vector={"dense": vector, "bm25": sparse(text, 10)},
                 payload={
-                    "namespace": "active",
-                    "checksum": "tampered" if tamper else checksum(text),
+                    "namespace": namespace,
+                    "chunk_id": str(uuid4()) if tamper == "chunk" else cid,
+                    "embedding_model": "wrong-model"
+                    if tamper == "model"
+                    else config.embedding_model,
+                    "checksum": "tampered" if tamper is True else checksum(text),
                 },
             ),
             models.PointStruct(
@@ -177,7 +266,7 @@ def test_hybrid_search_filters_namespace_and_checks_canonical_citations(monkeypa
     class Result:
         def fetchone(self):
             return {
-                "namespace": "active",
+                "namespace": namespace,
                 "embedding_model": config.embedding_model,
                 "dimensions": 2048,
             }
