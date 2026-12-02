@@ -51,6 +51,21 @@ def test_accounting_and_revenue_decomposition_reconcile(settings):
     assert payments == sales and payments > Decimal(0)
 
 
+def test_generated_revenue_sql_must_match_independent_period_country_category_contract(settings):
+    dataset = active_dataset(settings)
+    expected = revenue(settings, dataset)
+    query = expected["lineage"][0]["query"]
+    actual = revenue(settings, dataset, generated_query=query)
+    assert actual["delta"] == expected["delta"]
+    assert (
+        actual["lineage"][0]["independent_contract_query_hash"]
+        == expected["lineage"][0]["query_hash"]
+    )
+    incorrect = query.replace("d.date >= %(current)s", "d.date >= %(previous)s")
+    with pytest.raises(ValueError, match="GENERATED_SQL_RECONCILIATION_FAILED"):
+        revenue(settings, dataset, generated_query=incorrect)
+
+
 def test_selective_recovery_preserves_successful_workers(settings):
     dataset = active_dataset(settings)
     store = Store(settings)

@@ -96,6 +96,11 @@ def setup_local(admin_url: str, env_path: Path) -> None:
 
 def seed_local(admin_url: str, seed: int = 42, profile: str = "small") -> dict:
     require_local(admin_url)
+    return seed_database(admin_url, seed, profile)
+
+
+def seed_database(admin_url: str, seed: int = 42, profile: str = "small") -> dict:
+    """Shared loader; remote callers must verify their explicitly approved target first."""
     version, data, oracle = generate(seed, profile)
     manifest = validate(data)
     manifest.update({"dataset_version": str(version), "profile": profile, "seed": seed})

@@ -1,3 +1,4 @@
+import re
 import time
 from typing import Annotated, TypedDict
 
@@ -10,7 +11,11 @@ from psycopg.rows import dict_row
 from aegis.analytics import finite_values, revenue
 from aegis.config import Settings
 from aegis.contracts import Plan, Task
+from aegis.knowledge import Knowledge
 from aegis.predictive import customer_intelligence, forecasting
+from aegis.provider_usage import ProviderError
+from aegis.providers import ClarificationRequired
+from aegis.real_roles import RealRoles
 from aegis.store import Store
 
 
@@ -103,7 +108,13 @@ class Engine:
                 ):
                     raise TimeoutError("INJECTED_ANALYTICS_TIMEOUT")
                 if task.capability == "revenue":
-                    result = revenue(self.settings, state["dataset"], plan.country)
+                    result = (
+                        RealRoles(self.settings, self.store).revenue(
+                            rid, state["dataset"], plan.country
+                        )
+                        if self.settings.execution_mode == "real_provider"
+                        else revenue(self.settings, state["dataset"], plan.country)
+                    )
                 elif task.capability == "forecast":
                     result = forecasting(
                         self.settings, state["dataset"], plan.horizon, plan.country
@@ -118,7 +129,12 @@ class Engine:
                 else:
                     if run["fault"] == "optional_research":
                         raise ValueError("INJECTED_OPTIONAL_RESEARCH")
-                    raise ValueError("KNOWLEDGE_NOT_CONFIGURED")
+                    if (
+                        self.settings.execution_mode != "real_provider"
+                        or not self.settings.qdrant_url
+                    ):
+                        raise ValueError("KNOWLEDGE_NOT_CONFIGURED")
+                    result = Knowledge(self.settings).search(rid, run["question"])
                 checks = {
                     **result["checks"],
                     "finite_numbers": finite_values(result),
@@ -173,13 +189,33 @@ class Engine:
                 # Only stable internal codes are exposed. Database/HTTP exception text may contain secrets.
                 code = (
                     str(exc)
-                    if str(exc)
+                    if (isinstance(exc, ProviderError) and re.fullmatch(r"[A-Z_]{1,80}", str(exc)))
+                    or str(exc)
                     in {
                         "KNOWLEDGE_NOT_CONFIGURED",
                         "INJECTED_OPTIONAL_RESEARCH",
                         "DETERMINISTIC_VALIDATION_FAILED",
                     }
                     else "WORKER_VALIDATION_FAILED"
+                )
+                self.store.emit(
+                    rid,
+                    "task_failed",
+                    {
+                        "task_id": task.task_id,
+                        "attempt": attempt,
+                        "failure_class": "permanent",
+                        "code": code,
+                    },
+                )
+                return {"failures": {task.task_id: code}}
+            except Exception:
+                # Optional service/database failures must not abort independent
+                # workers or leak raw provider/connection exception messages.
+                code = (
+                    "KNOWLEDGE_RETRIEVAL_FAILED"
+                    if task.capability == "research"
+                    else "WORKER_EXECUTION_FAILED"
                 )
                 self.store.emit(
                     rid,
@@ -206,14 +242,38 @@ class Engine:
             status = (
                 "failed" if failed_mandatory else ("partial" if state["failures"] else "completed")
             )
+        narrative = None
+        semantic_judge = None
+        if self.settings.execution_mode == "real_provider" and status in {"completed", "partial"}:
+            run = self.store.get(rid)
+            assert run is not None
+            narrative, semantic_judge = RealRoles(self.settings, self.store).report_and_judge(
+                rid, run["question"], state["results"]
+            )
+            if semantic_judge["decision"] != "PASS":
+                status = "failed"
+                narrative = None
+            self.store.emit(
+                rid,
+                "semantic_judgment",
+                {
+                    "decision": semantic_judge["decision"],
+                    "report_claims_valid": semantic_judge["report_claims_valid"],
+                },
+            )
         result = {
             "results": state["results"],
             "failures": state["failures"],
             "plan": state["plan"],
             "dataset_version": state["dataset"]["dataset_version"],
-            "execution_type": "mock",
+            "execution_type": self.settings.execution_mode,
+            "report": narrative,
+            "judge": semantic_judge,
+            "database_profile": self.settings.database_profile,
             "limitations": [
-                "Deterministic mock planning and judging. SQL, statistics and model training are real local execution; NVIDIA/OpenRouter have not been called."
+                "Real NVIDIA classification/planning, bounded generated revenue SQL, deterministic numerical tools, hybrid retrieval, reporting and semantic judging. Hard checks cannot be overridden by the model. OpenRouter is disabled; this is not a published architecture benchmark."
+                if self.settings.execution_mode == "real_provider"
+                else "Deterministic mock planning and judging. SQL, statistics and model training execute against the configured PostgreSQL. Live model and retrieval roles require explicit real_provider mode."
             ],
         }
         self.store.status(rid, status, result)
@@ -240,9 +300,28 @@ class Engine:
                 raise ValueError("No unfinished checkpoint is available")
             return Plan.model_validate(state.values["plan"]), state.values["dataset"]
 
-    def execute(self, rid: str, plan: Plan, dataset: dict, resume: bool = False) -> None:
+    def execute(self, rid: str, plan: Plan | None, dataset: dict, resume: bool = False) -> None:
         try:
             self.store.status(rid, "running")
+            if plan is None:
+                if self.settings.execution_mode != "real_provider" or resume:
+                    raise ValueError("PLAN_REQUIRED")
+                self.store.emit(rid, "planning_started", {"execution_type": "real_provider"})
+                run = self.store.get(rid)
+                assert run is not None
+                plan = RealRoles(self.settings, self.store).plan(rid, run["question"])
+                if run["fault"] == "optional_research" and not any(
+                    t.capability == "research" for t in plan.tasks
+                ):
+                    plan = Plan.model_validate(
+                        {
+                            **plan.model_dump(),
+                            "tasks": [
+                                *plan.tasks,
+                                Task(task_id="research", capability="research", mandatory=False),
+                            ],
+                        }
+                    )
             self.store.emit(
                 rid,
                 "run_started",
@@ -279,13 +358,43 @@ class Engine:
                 )
         except Exception as exc:
             # Exception tracebacks can contain connection strings; preserve a safe public code only.
-            self.store.status(rid, "failed", error="EXECUTION_ERROR")
+            code = (
+                "CLARIFICATION_REQUIRED"
+                if isinstance(exc, ClarificationRequired)
+                else str(exc)
+                if isinstance(exc, ProviderError) and re.fullmatch(r"[A-Z_]{1,80}", str(exc))
+                else "EXECUTION_ERROR"
+            )
+            failure_result = None
+            if plan is not None:
+                try:
+                    preserved = {
+                        t.task_id: value
+                        for t in plan.tasks
+                        if (value := self.store.accepted_task(rid, t.task_id)) is not None
+                    }
+                    if preserved:
+                        failure_result = {
+                            "results": preserved,
+                            "failures": {"workflow": code},
+                            "plan": plan.model_dump(),
+                            "dataset_version": dataset["dataset_version"],
+                            "execution_type": self.settings.execution_mode,
+                            "report": None,
+                            "judge": None,
+                            "limitations": [
+                                "The workflow stopped before a validated final briefing. Accepted tool evidence is preserved; no dependent final recommendation is published."
+                            ],
+                        }
+                except Exception:
+                    pass
+            self.store.status(rid, "failed", result=failure_result, error=code)
             self.store.emit(
                 rid,
                 "run_finished",
                 {
                     "status": "failed",
-                    "code": "EXECUTION_ERROR",
+                    "code": code,
                     "exception_type": type(exc).__name__,
                 },
             )

@@ -176,7 +176,7 @@ def test_malformed_refused_or_truncated_output_is_not_accepted(setup, body):
     client = NvidiaChat(
         settings, usage, httpx.MockTransport(lambda r: httpx.Response(200, json=body))
     )
-    with pytest.raises(ProviderError, match="RESPONSE_INVALID"):
+    with pytest.raises(ProviderError, match="RESPONSE_INVALID|OUTPUT_TRUNCATED"):
         client.complete("run", "planner", MESSAGES, reasoning=None)
     assert usage.outcomes == {"1": ("invalid_response", None)}
 
@@ -226,6 +226,68 @@ def test_credentials_are_sent_only_to_the_expected_https_endpoint(setup, url):
     with pytest.raises(ProviderError, match="CONFIGURATION_INVALID"):
         NvidiaChat(settings, usage).complete("run", "planner", MESSAGES, reasoning=None)
     assert not usage.reservations
+
+
+def test_explicit_chat_endpoint_takes_precedence_and_uses_shared_key(setup):
+    settings, usage = setup
+    settings.nvidia_chat_url = "https://integrate.api.nvidia.com/v1/chat/completions"
+    settings.nvidia_base_url = "https://legacy.invalid/v1"
+    settings.nvidia_embedding_url = "https://embedding.invalid/v1/embeddings"
+    settings.nvidia_reranking_url = "https://reranking.invalid/v1/ranking"
+
+    def serve(request):
+        assert str(request.url) == settings.nvidia_chat_url
+        assert request.headers["authorization"] == "Bearer private-test-sentinel"
+        return httpx.Response(200, json=response())
+
+    NvidiaChat(settings, usage, httpx.MockTransport(serve)).complete(
+        "run", "planner", MESSAGES, reasoning=None
+    )
+    assert len(usage.reservations) == 1
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://integrate.api.nvidia.com/v1/embeddings",
+        "https://other.invalid/v1/chat/completions",
+        "https://integrate.api.nvidia.com/v1/chat/completions?key=secret",
+    ],
+)
+def test_explicit_chat_endpoint_is_validated_before_sending_credentials(setup, url):
+    settings, usage = setup
+    settings.nvidia_chat_url = url
+    with pytest.raises(ProviderError, match="CONFIGURATION_INVALID"):
+        NvidiaChat(settings, usage).complete("run", "planner", MESSAGES, reasoning=None)
+    assert not usage.reservations
+
+
+def test_endpoint_settings_load_from_env_file_with_legacy_reranking_alias(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "NVIDIA_API_KEY=shared-test-key\n"
+        "NVIDIA_CHAT_URL=https://integrate.api.nvidia.com/v1/chat/completions\n"
+        "NVIDIA_EMBEDDING_URL=https://embedding.invalid/v1/embeddings\n"
+        "RERANKING_URL=https://reranking.invalid/v1/ranking\n",
+        encoding="utf-8",
+    )
+    settings = Settings(_env_file=env_file)
+    assert settings.nvidia_api_key.get_secret_value() == "shared-test-key"
+    assert settings.chat_url == "https://integrate.api.nvidia.com/v1/chat/completions"
+    assert settings.nvidia_embedding_url == "https://embedding.invalid/v1/embeddings"
+    assert settings.nvidia_reranking_url == "https://reranking.invalid/v1/ranking"
+
+
+def test_hosted_super_vl_response_alias_is_scoped_to_requested_model():
+    body = json.dumps(response(model="private/nvidia/nemotron-3.5-super-120b-a12b")).encode()
+    completion = NvidiaChat._parse(body, "nvidia/nemotron-3.5-super-vl-120b-a12b", "probe")
+    assert completion.model == "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    with pytest.raises(ProviderError, match="RESPONSE_INVALID"):
+        NvidiaChat._parse(body, "nvidia/nemotron-3.5-lightning-30b-a3b", "probe")
+
+
+def test_openrouter_fallback_is_disabled_by_default():
+    assert Settings(_env_file=None).max_openrouter_daily_calls == 0
 
 
 def test_retry_after_never_silently_shortens_provider_backoff():

@@ -79,7 +79,7 @@ def create_app() -> FastAPI:
     )
 
     def background(
-        settings: Settings, rid: str, plan: Plan, dataset: dict, resume: bool = False
+        settings: Settings, rid: str, plan: Plan | None, dataset: dict, resume: bool = False
     ) -> None:
         task = asyncio.create_task(
             asyncio.to_thread(Engine(settings, Store(settings)).execute, rid, plan, dataset, resume)
@@ -112,20 +112,32 @@ def create_app() -> FastAPI:
                 conn.execute("SELECT 1")
         except Exception as exc:
             raise HTTPException(503, "Database configuration is not ready") from exc
-        return {"status": "ready", "execution_type": settings.execution_mode}
+        return {
+            "status": "ready",
+            "execution_type": settings.execution_mode,
+            "database_profile": settings.database_profile,
+        }
 
     @app.get("/api/config")
     def public_config(settings: Annotated[Settings, Depends(get_settings)]) -> dict:
         return {
             "execution_type": settings.execution_mode,
             "environment": settings.app_env,
+            "database_profile": settings.database_profile,
             "supabase_url": settings.supabase_url,
             "supabase_publishable_key": settings.supabase_publishable_key,
             "fault_injection_enabled": settings.fault_injection_enabled,
-            "capabilities": ["revenue", "forecast", "customers"],
+            "capabilities": ["revenue", "forecast", "customers"]
+            + (
+                ["research"]
+                if settings.execution_mode == "real_provider" and settings.qdrant_url
+                else []
+            ),
             "limitations": [
-                "Provider orchestration is mock-only until authenticated model compatibility is verified.",
-                "Qdrant ingestion and hosted deployment are pending.",
+                "Real NVIDIA roles use hard-validated tools; no architecture benchmark is published."
+                if settings.execution_mode == "real_provider"
+                else "Planning and judging use the explicit deterministic mock mode.",
+                "Application deployment, public per-user quotas and durable hosted artifacts remain pending.",
             ],
         }
 
@@ -148,19 +160,21 @@ def create_app() -> FastAPI:
         user: Annotated[Identity, Depends(identity)],
         settings: Annotated[Settings, Depends(get_settings)],
     ) -> dict:
-        if settings.execution_mode != "mock":
+        if settings.execution_mode == "real_provider" and not user.tester:
             raise HTTPException(
-                503,
-                "Real provider adapters require verification before activation; no mock fallback was used",
+                403,
+                "Live provider execution requires the tester allowlist until public quotas are verified",
             )
         if body.fault != "none" and (not user.tester or not settings.fault_injection_enabled):
             raise HTTPException(
                 403, "Fault injection requires tester authorization and explicit configuration"
             )
         try:
-            plan = MockPlanner().plan(body.question)
-            if body.fault == "optional_research" and not any(
-                t.capability == "research" for t in plan.tasks
+            plan = MockPlanner().plan(body.question) if settings.execution_mode == "mock" else None
+            if (
+                plan is not None
+                and body.fault == "optional_research"
+                and not any(t.capability == "research" for t in plan.tasks)
             ):
                 plan = Plan.model_validate(
                     {
@@ -181,8 +195,8 @@ def create_app() -> FastAPI:
         return {
             "run_id": rid,
             "status": "queued",
-            "execution_type": "mock",
-            "plan": plan.model_dump(),
+            "execution_type": settings.execution_mode,
+            "plan": plan.model_dump() if plan else None,
             "_dataset": data,
         }
 
@@ -194,7 +208,12 @@ def create_app() -> FastAPI:
     ) -> dict:
         result = await asyncio.to_thread(create_run, body, user, settings)
         data = result.pop("_dataset")
-        background(settings, result["run_id"], Plan.model_validate(result["plan"]), data)
+        background(
+            settings,
+            result["run_id"],
+            Plan.model_validate(result["plan"]) if result["plan"] else None,
+            data,
+        )
         return result
 
     @app.get("/api/runs")
@@ -264,7 +283,7 @@ def create_app() -> FastAPI:
                 ):
                     return
                 yield ": heartbeat\n\n"
-                await asyncio.sleep(0.25)
+                await asyncio.sleep(1.0 if settings.database_profile == "cloud" else 0.25)
 
         return StreamingResponse(
             stream(),
@@ -278,7 +297,11 @@ def create_app() -> FastAPI:
         user: Annotated[Identity, Depends(identity)],
         settings: Annotated[Settings, Depends(get_settings)],
     ) -> dict:
-        await asyncio.to_thread(owned, rid, user, settings)
+        existing = await asyncio.to_thread(owned, rid, user, settings)
+        if existing["execution_type"] != settings.execution_mode:
+            raise HTTPException(409, "Resume requires the run's original execution mode")
+        if settings.execution_mode == "real_provider" and not user.tester:
+            raise HTTPException(403, "Live provider resume requires tester authorization")
         engine = Engine(settings, Store(settings))
         try:
             plan, data = await asyncio.to_thread(engine.resume_payload, str(rid))

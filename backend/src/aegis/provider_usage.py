@@ -18,6 +18,14 @@ class ProviderBudgetExceeded(ProviderError):
     pass
 
 
+class ProviderStructuredOutputError(ProviderError):
+    def __init__(self, errors: list[dict]):
+        super().__init__("PROVIDER_STRUCTURED_OUTPUT_INVALID")
+        self.validation_errors = [
+            {"path": list(error["loc"]), "type": error["type"]} for error in errors
+        ]
+
+
 class ProviderUsage:
     def __init__(self, settings: Settings):
         self.settings = settings

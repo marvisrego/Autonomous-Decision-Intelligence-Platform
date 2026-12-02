@@ -2,7 +2,7 @@
 
 from psycopg import Connection, sql
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # key specification, data columns, references (column, referenced table, key)
 TABLES: dict[str, tuple[str, str, list[tuple[str, str, str]]]] = {
@@ -178,7 +178,7 @@ CREATE VIEW business.daily_sales AS
 """
 
 
-def _migrate_v1(conn: Connection) -> bool:
+def _migrate_v1(conn: Connection, managed: bool = False) -> bool:
     """Atomic migration ledger, rejecting unknown versions rather than overwriting data."""
     conn.execute("SELECT pg_advisory_xact_lock(824019)")
     conn.execute("CREATE SCHEMA IF NOT EXISTS app")
@@ -241,7 +241,6 @@ def _migrate_v1(conn: Connection) -> bool:
       IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='aegis_checkpoint') THEN CREATE ROLE aegis_checkpoint NOLOGIN; END IF;
     END $$;
     REVOKE ALL ON SCHEMA business,app,knowledge,checkpoints FROM PUBLIC;
-    REVOKE CREATE ON SCHEMA public FROM PUBLIC;
     GRANT USAGE ON SCHEMA business TO aegis_reader;
     GRANT SELECT ON ALL TABLES IN SCHEMA business TO aegis_reader;
     ALTER ROLE aegis_reader SET default_transaction_read_only=on;
@@ -249,11 +248,17 @@ def _migrate_v1(conn: Connection) -> bool:
     GRANT USAGE ON SCHEMA app TO aegis_app;
     GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA app TO aegis_app;
     GRANT USAGE,CREATE ON SCHEMA checkpoints TO aegis_checkpoint;
-    REVOKE EXECUTE ON FUNCTION pg_catalog.pg_sleep(double precision) FROM PUBLIC;
     """)
-    conn.execute(
-        sql.SQL("REVOKE TEMP ON DATABASE {} FROM PUBLIC").format(sql.Identifier(conn.info.dbname))
-    )
+    if not managed:
+        # A managed database can contain unrelated services. Never modify its
+        # PUBLIC privileges or built-in function grants for the whole database.
+        conn.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
+        conn.execute("REVOKE EXECUTE ON FUNCTION pg_catalog.pg_sleep(double precision) FROM PUBLIC")
+        conn.execute(
+            sql.SQL("REVOKE TEMP ON DATABASE {} FROM PUBLIC").format(
+                sql.Identifier(conn.info.dbname)
+            )
+        )
     for table_info in conn.execute(
         "SELECT table_schema,table_name,table_type FROM information_schema.tables WHERE table_schema IN ('business','app','knowledge')"
     ).fetchall():
@@ -274,8 +279,8 @@ def _migrate_v1(conn: Connection) -> bool:
     return True
 
 
-def _migrate_v2(conn: Connection) -> bool:
-    changed = _migrate_v1(conn)
+def _migrate_v2(conn: Connection, managed: bool = False) -> bool:
+    changed = _migrate_v1(conn, managed)
     if conn.execute("SELECT 1 FROM app.schema_migrations WHERE version=2").fetchone():
         return changed
     conn.execute(
@@ -314,8 +319,8 @@ def _migrate_v2(conn: Connection) -> bool:
     return True
 
 
-def migrate(conn: Connection) -> bool:
-    changed = _migrate_v2(conn)
+def _migrate_v3(conn: Connection, managed: bool = False) -> bool:
+    changed = _migrate_v2(conn, managed)
     if conn.execute("SELECT 1 FROM app.schema_migrations WHERE version=3").fetchone():
         return changed
     conn.execute("""
@@ -331,4 +336,59 @@ def migrate(conn: Connection) -> bool:
           'Reported actual usage when available, otherwise unknown; no prompt or response content.';
         INSERT INTO app.schema_migrations(version) VALUES (3);
     """)
+    return True
+
+
+def migrate(conn: Connection, managed: bool = False) -> bool:
+    changed = _migrate_v3(conn, managed)
+    if conn.execute("SELECT 1 FROM app.schema_migrations WHERE version=4").fetchone():
+        return changed
+    conn.execute("""
+        CREATE TABLE app.knowledge_indexes(
+          namespace text PRIMARY KEY, corpus_checksum text NOT NULL,
+          embedding_model text NOT NULL, dimensions int NOT NULL CHECK(dimensions>0),
+          chunk_count int NOT NULL CHECK(chunk_count>0),
+          updated_at timestamptz NOT NULL DEFAULT now());
+        GRANT SELECT,INSERT,UPDATE ON app.knowledge_indexes TO aegis_app;
+        GRANT USAGE ON SCHEMA knowledge TO aegis_app;
+        GRANT SELECT ON ALL TABLES IN SCHEMA knowledge TO aegis_app;
+    """)
+    for schema, role in [
+        ("business", "aegis_reader"),
+        ("app", "aegis_app"),
+        ("knowledge", "aegis_app"),
+    ]:
+        for (table,) in conn.execute(
+            "SELECT tablename FROM pg_tables WHERE schemaname=%s", (schema,)
+        ).fetchall():
+            conn.execute(
+                sql.SQL("ALTER TABLE {}.{} ENABLE ROW LEVEL SECURITY").format(
+                    sql.Identifier(schema), sql.Identifier(table)
+                )
+            )
+            operation = sql.SQL(
+                "SELECT"
+                if schema in {"business", "knowledge"} or table == "schema_migrations"
+                else "ALL"
+            )
+            conn.execute(
+                sql.SQL("CREATE POLICY aegis_runtime ON {}.{} FOR {} TO {} USING (true)").format(
+                    sql.Identifier(schema), sql.Identifier(table), operation, sql.Identifier(role)
+                )
+            )
+    if managed:
+        for role in ["anon", "authenticated"]:
+            if conn.execute("SELECT 1 FROM pg_roles WHERE rolname=%s", (role,)).fetchone():
+                for schema in ["business", "app", "knowledge", "checkpoints"]:
+                    conn.execute(
+                        sql.SQL("REVOKE ALL ON SCHEMA {} FROM {}").format(
+                            sql.Identifier(schema), sql.Identifier(role)
+                        )
+                    )
+                    conn.execute(
+                        sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA {} FROM {}").format(
+                            sql.Identifier(schema), sql.Identifier(role)
+                        )
+                    )
+    conn.execute("INSERT INTO app.schema_migrations(version) VALUES (4)")
     return True
