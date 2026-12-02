@@ -1,0 +1,253 @@
+# AegisAI session handoff
+
+Updated: 2026-12-02, Asia/Dubai. Read this before continuing in a new session.
+
+## Immediate state and user intent
+
+The user paused implementation to conserve their usage limit, then requested this comprehensive handoff so they would not need to repeat context. **Implementation remains paused.** This handoff request does not authorize resuming implementation now. When the user asks to continue, pick up from the existing code and pending diff; do not restart discovery or rebuild the project.
+
+The user originally said to connect this workspace to their GitHub repository and keep committing to dev as changes are made. The initial requirements interview and architecture review are complete. On 2026-12-01 the user approved the plan with “sounds good go ahead”. Routine local implementation and ongoing dev commits/pushes are authorized. Remote Supabase connection/modification and deployment retain separate approval gates.
+
+## Workspace and Git
+
+- Workspace: C:/Users/marvi/PROJECTS/Autonomous Decision Intelligence Platform
+- Shell: Windows PowerShell; use forward slashes in Markdown links and quote paths containing spaces.
+- Remote: https://github.com/marvisrego/Autonomous-Decision-Intelligence-Platform.git
+- Current branch: dev, tracking origin/dev.
+- Do not force-push or merge into main. Preserve user changes and existing credentials.
+- Commit style: short imperative subjects. Apply the available commit skill when committing.
+
+Pushed commits before this handoff:
+
+| Commit | Change |
+| --- | --- |
+| 26448db | Document AegisAI requirements and proposed architecture |
+| 06b339e | Implement local PostgreSQL analytics console and recovery |
+| 09c7a3a | Add Linux PostgreSQL CI and document the local console |
+
+This handoff is being committed separately after 09c7a3a. Check git log for its hash. Only this file should be included in that commit; the four code changes below must remain intact and uncommitted.
+
+## Four pending code changes: preserve and review first
+
+These were already tested locally before the pause, but were not committed or pushed:
+
+1. [backend/src/aegis/api.py](./backend/src/aegis/api.py): selecting the optional_research fault adds an explicit optional research task even when the question only asks about revenue. This makes the fault selector actually trigger the intended failure path.
+2. [frontend/src/App.tsx](./frontend/src/App.tsx): a streamEpoch restarts the event watcher when selecting the same historical run; task_reused renders as accepted; interrupted runs expose a Resume checkpoint button calling the existing endpoint.
+3. [frontend/e2e/console.spec.ts](./frontend/e2e/console.spec.ts): adds a combined analysis browser test asserting real forecasting and customer results appear.
+4. [tests/test_resume_api.py](./tests/test_resume_api.py): adds a test that optional fault injection requires tester permission, creates the optional task and produces a partial report with INJECTED_OPTIONAL_RESEARCH.
+
+Last diff: four files, 90 insertions and four deletions. Review git diff rather than assuming the worktree matches a clean checkout. Do not discard/reset this work. Commit it as a coherent verified increment when implementation resumes.
+
+## Product and agreed scope
+
+Project name: **AegisAI, Autonomous Decision Intelligence Platform**. It is a flagship technical portfolio project demonstrating real data engineering, statistics, classical ML, agent orchestration, evaluation and recovery, not a generic chatbot or a prompt-only multi-agent demo.
+
+Fictional company: **NovaMart**, a multinational online retailer operating in the UAE, Saudi Arabia and UK. All business data/identities are synthetic. Primary user: business analyst, with technical reviewers able to inspect SQL, lineage, models, validation and execution traces.
+
+Three agreed capabilities, delivered in this order:
+
+1. Revenue diagnostics, including country/category contributions and evidence.
+2. Sales/demand forecasting for 30, 60 and 90 days, actual candidates and baselines, chronological backtests and uncertainty.
+3. Customer intelligence: RFM, inactivity prediction and retention prioritization. Accepted initial inactivity definition: no completed purchase in the following 90 days, with a proposed 180-day observation window and matured labels.
+
+Users can ask free-text questions within supported capabilities; clarify unsupported/ambiguous requests. Dataset uploads are deferred. Downloadable HTML/CSV/JSON reports are the first agreed implementation; PDF/DOCX export is not implemented.
+
+Frontend: React/TypeScript, dark/light themes, live execution graph, inspectable SQL/model evidence, history, real fault controls and evaluation dashboard. Public visitors eventually view reviewed examples; launching costly analyses requires authentication. Faults additionally require tester entitlement.
+
+**Strictly free tiers.** No paid models, paid instances or billable provisioning. Render is the intended public deployment target, subject to actual memory/CPU fit tests. Larger workloads can remain local, clearly labelled. Never silently substitute precomputed models for newly trained models.
+
+## Approved technology direction
+
+- Python 3.12, LangGraph, Pydantic, FastAPI and SSE.
+- Supabase PostgreSQL as the primary business database and query engine. User explicitly chose “supabase postgres” after a DuckDB proposal; DuckDB is deferred. Parquet can be an artifact format.
+- Separate business, application, knowledge and checkpoint responsibilities/permissions.
+- User has Supabase and Qdrant accounts. Project identity, cluster details and access are not configured or verified.
+- Qdrant for internal fictional documents, with canonical source text in PostgreSQL. External web research is deferred.
+- NVIDIA primary inference; OpenRouter same-model fallback only where availability, free routing and compatibility are verified.
+- MLflow local experiment tracking; optional LangSmith disabled by default.
+- React, Vite, Tailwind, React Flow and Recharts.
+- Five benchmark variants: single agent, sequential specialists, parallel specialists, parallel + judge, parallel + judge + recovery. Add matched-model ablations to avoid attributing model differences to orchestration alone.
+
+## User-selected model allocation
+
+| Role | Model | Requested reasoning |
+| --- | --- | --- |
+| Query classification | Bolt E4B | Off |
+| Planner | Nemotron 3.5 Super VL | Low |
+| SQL agent | Nemotron 3.5 Super VL | Low |
+| Analytics / ML / forecasting / research | Nemotron 3.5 Lightning | Off |
+| Judge | Nemotron 3.5 Super VL | High |
+| Reporting | Nemotron 3.5 Lightning | Off |
+| Complex semantic escalation | Kimi K3.1 Pro | Task-dependent |
+| Embedding | Nemotron 3.5 Embed 1B | N/A |
+| Reranking | Nemotron 3.5 Rerank 8B | N/A |
+
+Catalog IDs found during research:
+
+- nvidia/nemotron-3.5-bolt-e4b
+- nvidia/nemotron-3.5-super-vl-120b-a12b
+- nvidia/nemotron-3.5-lightning-30b-a3b
+- nvidia/nemotron-3.5-embed-1b
+- nvidia/nemotron-3.5-rerank-8b
+
+NVIDIA examples showed enable_thinking and Lightning reasoning_budget; universal native Low/High controls were not confirmed. Do not silently map unsupported reasoning_effort values or claim the requested effort was applied. Kimi self-hosted support was found, but a free hosted NVIDIA/OpenRouter route was not verified. Reranking has a separate model-specific retrieval endpoint, not a generic chat endpoint. Verify embedding dimension before creating a new namespaced collection; never overwrite the user's existing collection.
+
+User-reported NVIDIA quota: 40 RPM. Proposed shared ceiling: 30/min, counting all roles/retries. User initially guessed OpenRouter 20/day; official free-model documentation then stated 20 RPM and 50/day, with account-dependent allowances. Proposed project fallback cap: 10/day globally. Refresh current account/provider facts before use; no authenticated quota checks have run.
+
+## Implemented and verified local behavior
+
+- Workspace-local PostgreSQL 17.12 binary installation, checksum verified from EDB; no administrator installation or Windows service changes.
+- Two transactional schema migrations and restricted reader/app/checkpoint logins. Administrator initializes checkpoint tables; checkpoint runtime loses schema CREATE afterward.
+- Versioned deterministic four-year small synthetic dataset, seed 42, history through 2025-12-31.
+- 1,000 customers, 200 products, 6,000 orders, 13,745 items, 5,774 payments and shipments, 582 returns, 6,000 sessions, 2,773 tickets, 600 inventory snapshots plus related dimensions/movements.
+- Dataset UUID: f4b19b2c-78d0-5218-a73c-207e058c45c7.
+- Generation checksum: 98fd54913223751c4185c1c98c8bab4c8d65c45a826975a2da8d601bf9ee3bd7.
+- Rerunning seeding checks the checksum and actual row counts rather than duplicating/replacing records.
+- Revenue uses actual PostgreSQL views, native-currency FX conversion to AED, successful refunds on refund date, exact country/category reconciliation and source SQL lineage.
+- Forecast candidates: naive, seasonal naive, exponential smoothing and Random Forest. Three earlier validation folds select the method; a separate final period measures held-out performance; earlier residuals supply prediction intervals.
+- Inactivity candidates: prevalence baseline, Logistic Regression and Random Forest, using point-in-time events and purged temporal cohorts. Includes probability calibration, held-out metrics and risk-times-historical-AED-value ranking.
+- Actual local MLflow logging and sampled SHAP executed. These explain associations, not causal effects or retention uplift.
+- LangGraph parallel workers with dependency validation, merge conflict protection, deterministic validation and immutable accepted artifacts.
+- Controlled transient revenue timeout retries only revenue; accepted unrelated work is preserved. Permanent mandatory failures withhold dependent conclusions. Optional failure can return validated partial results.
+- PostgreSQL checkpoint resume in a fresh Engine before judging preserves accepted outputs without rerunning successful SQL tasks. Actual operating-system process-kill recovery remains untested.
+- Durable SSE sequences/replay, owner-scoped history/artifacts, cancellation requests, safe HTML/CSV/JSON downloads, dark/light UI and mobile navigation.
+- Local development bypass applies only to actual loopback clients, not forwarded headers. Anonymous non-loopback execution is denied. Supabase Auth user verification code exists, but real hosted authentication is untested.
+
+### Critical distinction
+
+**Current orchestration is deterministic mock planning and judging.** SQL, numerical statistics, training, metrics, MLflow and SHAP are real local work. NVIDIA/OpenRouter have not been called. The API deliberately refuses real_provider activation rather than silently using mocks. Real provider adapters and autonomous LLM SQL generation are incomplete; predefined SQL templates are explicitly labelled.
+
+## Validation evidence
+
+Historical local checks, 2026-12-01:
+
+- Full committed backend suite: 35 passed.
+- After the pending optional-fault test was added: targeted test_resume_api suite, four passed. The complete suite was not rerun after that addition; expected total is 36, not yet a verified full-suite count.
+- Latest frontend production build passed, including TypeScript checking.
+- Latest three Playwright desktop/mobile tests passed, including combined forecast/customer output. Earlier committed CI has only the first two tests.
+- Ruff lint/format, mypy, pip check and source secret-pattern checks passed.
+- Actual reader-role denials tested: writes, DDL, private app tables, pg_sleep and temporary tables.
+- Generation tests reject corrupt references, over-refunds, negative stock and payment mismatches.
+- Build retains an upstream react-compiler-runtime “use no memo” bundler warning. MLflow emits a SQLAlchemy noload deprecation warning. Neither was hidden or treated as a test failure.
+
+**Fresh verification on 2026-12-02:** [GitHub Actions run 46700890636](https://github.com/marvisrego/Autonomous-Decision-Intelligence-Platform/actions/runs/46700890636) completed successfully for 09c7a3a352bd80ab5b542e8493ef4faba9df6aa2. It verifies Ubuntu, PostgreSQL initialization/tests, frontend build and browser integration. This covers the pushed commit, not the four pending changes.
+
+Initial measured examples were not strong performance claims: naive won one 30-day forecasting comparison, and inactivity classification had weak discrimination. Preserve measured results and limitations; never fabricate impressive metrics.
+
+## Current machine and process state
+
+- Windows 11 Home, Ryzen 7 6800H, approximately 16 GB RAM; hardware virtualization verified enabled.
+- User reports 6 GB VRAM; that was not independently checked.
+- Python 3.12.10 and Node 22.14.0 were used successfully; default system Python is 3.13, so use the project .venv.
+- Docker and WSL remain absent/unavailable. WSL installation failed because administrator privileges were required. Docker winget download stalled; a direct installer attempt was rejected by execution policy. Do not retry a blocked path as a workaround without changed authorization/environment.
+- Native database binaries/data are under ignored .local; Python environment is ignored .venv.
+- **Fresh port check on 2026-12-02:** 5173, 8000 and 55432 were not reachable. The previous session's servers are no longer running. Do not claim the local app is currently live; restart it when continuation is authorized.
+- .env, .env.local, .venv, .local/pgdata and .local/mlflow/tracking.db still exist.
+- Native database previously measured approximately 27 MB before subsequent run/checkpoint history growth. Medium profile capacity remains untested.
+
+## Secrets and configuration
+
+Never request passwords/tokens in chat or include them in this handoff, Git, screenshots, logs, traces or exports. Preserve configured values. The root .env and .env.local are ignored. Local generated database credentials are in .env.local; do not print their contents. Settings read .env then .env.local, with environment variables overriding both. Local DB overrides may need deliberate handling before a future cloud switch.
+
+**Fresh presence-only check on 2026-12-02:** NVIDIA_API_KEY, NVIDIA_BASE_URL, CLASSIFIER_MODEL, PLANNER_MODEL, SQL_MODEL, WORKER_MODEL, JUDGE_MODEL, QDRANT_URL, QDRANT_API_KEY and SUPABASE_URL are blank. No values were printed. The previous asynchronous request asking the user to fill NVIDIA settings received no answer before the pause.
+
+The original brief explicitly asked for credentials, endpoints and model identifiers to be left blank for the owner to populate. Refer to [.env.example](./.env.example) for supported names. Do not assume credentials exist because the user has accounts.
+
+## Important implementation map
+
+| Resource | Responsibility |
+| --- | --- |
+| [README.md](./README.md) | Actual setup, features and limitations |
+| [PLAN.md](./PLAN.md) | Milestones/checklist; some planning sections still use proposed wording |
+| [DECISIONS.md](./DECISIONS.md) | Model allocation, exact dependency versions, compatibility evidence |
+| [ARCHITECTURE.md](./ARCHITECTURE.md) | Approved target design, not a claim that every component exists |
+| [REQUIREMENTS.md](./REQUIREMENTS.md) | Scope/acceptance criteria |
+| [DATABASE_SCHEMA.md](./DATABASE_SCHEMA.md) | Target dictionary, metric contracts, synthetic methodology |
+| [EVALUATION_PLAN.md](./EVALUATION_PLAN.md) | Intended five-variant evaluation and ML validation |
+| [SECURITY.md](./SECURITY.md) | Target security boundaries and required tests |
+| [backend/src/aegis/schema.py](./backend/src/aegis/schema.py) | Actual numbered DDL and role setup |
+| [backend/src/aegis/data.py](./backend/src/aegis/data.py) | Deterministic generator and validation |
+| [backend/src/aegis/database.py](./backend/src/aegis/database.py) | Local administration, load/readback and connections |
+| [backend/src/aegis/providers.py](./backend/src/aegis/providers.py) | MockPlanner only; real provider work remains |
+| [backend/src/aegis/engine.py](./backend/src/aegis/engine.py) | LangGraph dispatch, checks, retry and checkpoint resume |
+| [backend/src/aegis/sqlguard.py](./backend/src/aegis/sqlguard.py) | SELECT AST/table/function restrictions and extraction bounds |
+| [backend/src/aegis/analytics.py](./backend/src/aegis/analytics.py) | Actual revenue queries/decomposition |
+| [backend/src/aegis/predictive.py](./backend/src/aegis/predictive.py) | Actual forecasting and inactivity training/evaluation |
+| [backend/src/aegis/tracking.py](./backend/src/aegis/tracking.py) | Local MLflow SQLite tracking, optional dependency fallback |
+| [backend/src/aegis/store.py](./backend/src/aegis/store.py) | PostgreSQL runs/events/admission/artifact ownership |
+| [backend/src/aegis/api.py](./backend/src/aegis/api.py) | FastAPI, auth boundary, SSE, reports and resume |
+| [frontend/src/App.tsx](./frontend/src/App.tsx) | Analyst interface and streaming client |
+| [frontend/src/Charts.tsx](./frontend/src/Charts.tsx) / [ExecutionGraph.tsx](./frontend/src/ExecutionGraph.tsx) | Lazy chart/graph modules |
+| [tests/](./tests) / [frontend/e2e/](./frontend/e2e) | Backend and actual browser tests |
+| [.github/workflows/ci.yml](./.github/workflows/ci.yml) | SHA-pinned actions, Ubuntu/PostgreSQL checks; no deployment |
+| [docs/screenshots/local-console.png](./docs/screenshots/local-console.png) | Actual captured local welcome screen |
+
+Frontend-design is already installed at C:/Users/marvi/.agents/skills/frontend-design/SKILL.md. Its installation record identifies anthropics/skills, matching the requested skills.sh package. No duplicate install was needed. The user explicitly requested it; keep the dark analyst-console visual direction with warm amber accents and functioning controls. TypeScript setup and commit skills were also applied.
+
+## Restart and verification commands
+
+When the user authorizes continuation, use the existing environment/data; do not reinstall/reseed unnecessarily. From the repository root:
+
+~~~powershell
+.venv/Scripts/python.exe scripts/local_postgres.py start
+.venv/Scripts/uvicorn.exe aegis.api:app --host 127.0.0.1 --port 8000
+~~~
+
+For local controlled fault UI, set FAULT_INJECTION_ENABLED=true for the API process, then start it. This was an ephemeral process environment setting in the previous session, not a permanent change to the user's .env.
+
+Second terminal:
+
+~~~powershell
+cd frontend
+npm run dev
+~~~
+
+Use http://127.0.0.1:5173 and API http://127.0.0.1:8000. Avoid adding -- --port 5173 to npm run dev on this setup: the prior invocation stripped the flag and made Vite treat 5173 as the root directory, returning 404. npm run dev alone works; direct node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5173 --strictPort also worked.
+
+Verification from root, with database running:
+
+~~~powershell
+.venv/Scripts/pytest.exe -q
+.venv/Scripts/ruff.exe check backend tests scripts
+.venv/Scripts/ruff.exe format --check backend tests scripts
+.venv/Scripts/mypy.exe backend/src
+.venv/Scripts/python.exe -m pip check
+.venv/Scripts/python.exe scripts/check_secrets.py
+~~~
+
+Frontend, with API and Vite running:
+
+~~~powershell
+cd frontend
+npm run build
+npm run format:check
+npm run test:e2e
+~~~
+
+Windows browser tests use installed Edge; Linux CI installs Playwright Chromium. Do not treat skipped PostgreSQL tests as verified database behavior. Universal hash-locked requirements were generated with uv 0.13.10 so Linux-only dependencies and Windows markers are captured. pip-tools host-only initial resolution was superseded for the actual locks.
+
+## Remaining work and next sequence
+
+1. On explicit continuation, review the four pending changes, perform relevant verification and commit/push them to dev. CI success above applies only to the earlier commit.
+2. Obtain owner-filled local NVIDIA configuration; implement and verify real role adapters and supported reasoning mappings within quota. Do not claim that filling keys alone activates the currently incomplete real_provider path.
+3. Implement shared provider call/token reservations, retry/fallback limits and verified free OpenRouter mappings. Keep Kimi disabled until a free supported route is confirmed.
+4. Add actual autonomous schema discovery/SQL generation/correction, hybrid LLM judging and reporting, while retaining deterministic tools and hard checks.
+5. Complete synthetic scenarios. Campaign_events and external_events currently have no records; marketing effectiveness and stockout-driven demand mechanisms are not generated. Known local interventions cover order intensity, electronics mix, returns and customer behavior associations. Do not claim complete scenario coverage.
+6. Add XGBoost/SARIMA where justified, complete RFM presentation, customer-disjoint validation, calibration diagnostics and broader leakage/regression tests. Current candidates are listed above; planned packages do not equal implemented methods.
+7. Configure and implement canonical knowledge ingestion, embeddings, new Qdrant namespace and reranking with outage behavior. Protect evaluator-only truth in .local/evaluation from all agent tools/documents.
+8. Complete public authorization/quotas, bounded resource-isolated training, run deadlines, safe durable hosted artifacts, additional real fault classes and actual process-kill recovery experiments. Current cancellation is cooperative; in-flight numerical work is not terminated immediately. Current retry handling is a controlled local slice, not all production infrastructure cases.
+9. Build/run the five-architecture framework and controlled ablations. The evaluation UI intentionally shows no published architecture benchmark yet. Never populate it with invented metrics or relabel mock runs as real-provider experiments.
+10. Before Supabase connection/migration/seeding, obtain explicit approval of the named target/action and present reviewable migration/seed scope. Current administration CLI is local-only. Do not silently change it into a remote writer or overwrite existing data.
+11. Measure real free-tier storage/memory/CPU constraints, then separately request deployment approval. Render Free fit is unresolved; no paid fallback. Dockerfiles/Compose exist but were not built locally due Docker blocker; CI used a PostgreSQL service, not a build of the application Dockerfiles.
+12. Finish portfolio documentation, actual execution/failure screenshots, interview guide and factual CV/LinkedIn descriptions only after implementation evidence exists. Keep the checklist accurate and outstanding work explicit.
+
+## Original brief and working rules
+
+The original user attachment was a read-only snapshot at:
+C:/Users/marvi/AppData/Roaming/Code/agentSessionData/147e5e1e-c2e1-46c7-ac13-d787af941b4f/attachments/ab3d6dff-0d32-4bfe-8e69-02dea412fd0d/Pasted text #1.txt
+
+If still available, read it for the full Phase 0-17 specification; do not edit it. The seven repository documents retain the agreed design if the attachment is unavailable.
+
+The brief requires genuine SQL/statistical/ML execution, dependency-aware parallelism, preserved successes during recovery, separate evaluator truth, actual metrics, free-tier awareness, no secret exposure and no destructive database operations without approval. Ask about major architectural changes; proceed independently on routine approved implementation. Do not stop at documentation/scaffolding once continuation is authorized. Every visible control should work, including keyboard/mobile, retry/history and downloads. Keep updates concise and avoid wasting the user's usage with unnecessary repetition or broad reruns.
+
+No subagents were used. Current session policy forbids spawning them unless the user or applicable instructions explicitly ask for delegation.
