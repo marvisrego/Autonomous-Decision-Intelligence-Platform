@@ -134,6 +134,7 @@ export default function App() {
   const [history, setHistory] = useState<Run[]>([]);
   const [run, setRun] = useState<Run | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
+  const [streamEpoch, setStreamEpoch] = useState(0);
   const [events, setEvents] = useState<Event[]>([]);
   const [question, setQuestion] = useState("");
   const [fault, setFault] = useState("none");
@@ -288,7 +289,7 @@ export default function App() {
     };
     void watch();
     return () => abort.abort();
-  }, [runId, headers, request, refresh]);
+  }, [runId, headers, request, refresh, streamEpoch]);
 
   const submit = async () => {
     if (question.trim().length < 10 || busy) return;
@@ -335,6 +336,7 @@ export default function App() {
   };
   const choose = (id: string) => {
     setRunId(id);
+    setStreamEpoch((value) => value + 1);
     setView("workspace");
     setTab("findings");
   };
@@ -359,7 +361,8 @@ export default function App() {
   taskIds.forEach((id, i) => {
     const last = events.filter((e) => e.payload.task_id === id).at(-1);
     const state =
-      last?.event_type === "task_succeeded"
+      last?.event_type === "task_succeeded" ||
+      last?.event_type === "task_reused"
         ? "accepted"
         : last?.event_type === "task_started"
           ? "running"
@@ -622,6 +625,28 @@ export default function App() {
                       <span className={`status ${run.status}`}>
                         {run.status}
                       </span>
+                      {run.status === "interrupted" && (
+                        <button
+                          className="small-button"
+                          onClick={async () => {
+                            try {
+                              await request(`/api/runs/${runId}/resume`, {
+                                method: "POST",
+                              });
+                              setRun((previous) =>
+                                previous
+                                  ? { ...previous, status: "queued" }
+                                  : previous,
+                              );
+                              setStreamEpoch((value) => value + 1);
+                            } catch (e) {
+                              setError((e as Error).message);
+                            }
+                          }}
+                        >
+                          Resume checkpoint
+                        </button>
+                      )}
                       {active(run.status) ? (
                         <button
                           className="small-button"

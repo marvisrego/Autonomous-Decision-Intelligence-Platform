@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from aegis.config import Settings, get_settings
-from aegis.contracts import Plan, RunRequest
+from aegis.contracts import Plan, RunRequest, Task
 from aegis.database import active_dataset, connection
 from aegis.engine import Engine
 from aegis.providers import ClarificationRequired, MockPlanner
@@ -159,6 +159,18 @@ def create_app() -> FastAPI:
             )
         try:
             plan = MockPlanner().plan(body.question)
+            if body.fault == "optional_research" and not any(
+                t.capability == "research" for t in plan.tasks
+            ):
+                plan = Plan.model_validate(
+                    {
+                        **plan.model_dump(),
+                        "tasks": [
+                            *plan.tasks,
+                            Task(task_id="research", capability="research", mandatory=False),
+                        ],
+                    }
+                )
             data = active_dataset(settings)
             store = Store(settings)
             rid = store.create(user.user_id, body.question, data["dataset_version"], body.fault)

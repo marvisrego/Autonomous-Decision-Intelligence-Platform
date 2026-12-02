@@ -1,7 +1,7 @@
 import psycopg
 import pytest
 from aegis.api import Identity, create_app, identity
-from aegis.config import Settings
+from aegis.config import Settings, get_settings
 from aegis.database import active_dataset
 from aegis.engine import Engine
 from aegis.providers import MockPlanner
@@ -86,3 +86,26 @@ def test_api_report_ownership_and_unsupported_request():
         assert "attachment" in report.headers["content-disposition"]
         assert client.get(f"/api/runs/{rid}/report?format=json").json()["status"] == "completed"
         assert client.get(f"/api/runs/{rid}/report?format=csv").text.startswith("country,category,")
+
+
+@pytest.mark.postgres
+def test_optional_fault_adds_explicit_task_and_requires_tester():
+    settings = Settings(fault_injection_enabled=True)
+    if not settings.application_database_url.get_secret_value():
+        pytest.skip("Local database not configured")
+    app = create_app()
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[identity] = lambda: Identity(user_id="fault-owner", tester=False)
+    body = {"question": "Diagnose revenue changes", "fault": "optional_research"}
+    with TestClient(app) as client:
+        assert client.post("/api/runs", json=body).status_code == 403
+        app.dependency_overrides[identity] = lambda: Identity(user_id="fault-owner", tester=True)
+        response = client.post("/api/runs", json=body)
+        assert response.status_code == 202
+        assert any(
+            t["capability"] == "research" and not t["mandatory"]
+            for t in response.json()["plan"]["tasks"]
+        )
+    run = Store(settings).get(response.json()["run_id"])
+    assert run["status"] == "partial"
+    assert run["result"]["failures"]["research"] == "INJECTED_OPTIONAL_RESEARCH"

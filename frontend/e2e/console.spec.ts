@@ -60,3 +60,29 @@ test("mobile navigation, theme, data and honest evaluation empty state", async (
     }),
   ).toBeVisible();
 });
+
+test("combined analysis exposes actual forecasting and customer metrics", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("textbox", { name: "Business question" })
+    .fill(
+      "Diagnose revenue, forecast sales for 30 days and prioritize inactive customers",
+    );
+  await page
+    .getByRole("button", { name: "Run analysis", exact: false })
+    .click();
+  await expect(page.locator(".status")).toHaveText("completed", {
+    timeout: 45000,
+  });
+  await expect(
+    page.getByRole("heading", { name: "30-day revenue outlook" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Customer inactivity & retention" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("90-day inactivity risk", { exact: true }),
+  ).toBeVisible();
+});
