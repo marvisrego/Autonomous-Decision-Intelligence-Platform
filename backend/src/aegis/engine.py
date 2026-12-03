@@ -11,6 +11,7 @@ from psycopg.rows import dict_row
 from aegis.analytics import finite_values, revenue
 from aegis.config import Settings
 from aegis.contracts import Plan, Task
+from aegis.evaluation_policy import ExecutionPolicy
 from aegis.knowledge import Knowledge
 from aegis.predictive import customer_intelligence, forecasting
 from aegis.provider_usage import ProviderError
@@ -42,9 +43,10 @@ class WorkerState(TypedDict):
 
 
 class Engine:
-    def __init__(self, settings: Settings, store: Store):
+    def __init__(self, settings: Settings, store: Store, policy: ExecutionPolicy | None = None):
         self.settings = settings
         self.store = store
+        self.policy = policy or ExecutionPolicy()
 
     def build(self, saver: PostgresSaver):
         graph = StateGraph(State)
@@ -67,6 +69,8 @@ class Engine:
         ]
         if not ready:
             return "judge"
+        if not self.policy.parallel:
+            ready = ready[:1]
         return [
             Send(
                 "worker",
@@ -93,7 +97,8 @@ class Engine:
                 rid, "task_reused", {"task_id": task.task_id, "artifact": cached["artifact"]}
             )
             return {"results": {task.task_id: cached}}
-        for attempt in range(1, 4):
+        attempts = 3 if self.policy.recovery else 1
+        for attempt in range(1, attempts + 1):
             if self.store.cancelled(rid):
                 return {"failures": {task.task_id: "CANCELLED"}}
             self.store.emit(
@@ -173,7 +178,7 @@ class Engine:
                         "injected": True,
                     },
                 )
-                if attempt < 3:
+                if attempt < attempts:
                     delay = 0.15 * 2 ** (attempt - 1)
                     self.store.emit(
                         rid,
@@ -247,9 +252,24 @@ class Engine:
         if self.settings.execution_mode == "real_provider" and status in {"completed", "partial"}:
             run = self.store.get(rid)
             assert run is not None
-            narrative, semantic_judge = RealRoles(self.settings, self.store).report_and_judge(
-                rid, run["question"], state["results"]
-            )
+            roles = RealRoles(self.settings, self.store)
+            if self.policy.semantic_judge:
+                narrative, semantic_judge = roles.report_and_judge(
+                    rid,
+                    run["question"],
+                    state["results"],
+                    allow_semantic_revision=self.policy.recovery,
+                )
+            else:
+                rendered, _ = roles.validated_report_draft(rid, run["question"], state["results"])
+                narrative = rendered.model_dump()
+                semantic_judge = {
+                    "decision": "PASS",
+                    "report_claims_valid": True,
+                    "question_addressed": None,
+                    "judge_type": "hard_checks_only",
+                    "llm_judge_executed": False,
+                }
             if semantic_judge["decision"] != "PASS":
                 status = "failed"
                 narrative = None
@@ -271,6 +291,7 @@ class Engine:
             "report": narrative,
             "judge": semantic_judge,
             "database_profile": self.settings.database_profile,
+            "execution_policy": self.policy.metadata(),
             "limitations": [
                 "Real NVIDIA classification/planning, bounded generated revenue SQL, deterministic numerical tools, hybrid retrieval, reporting and semantic judging. Hard checks cannot be overridden by the model. OpenRouter is disabled; this is not a published architecture benchmark."
                 if self.settings.execution_mode == "real_provider"
@@ -303,6 +324,8 @@ class Engine:
 
     def execute(self, rid: str, plan: Plan | None, dataset: dict, resume: bool = False) -> None:
         try:
+            if resume and not self.policy.recovery:
+                raise ProviderError("EVALUATION_RECOVERY_DISABLED")
             self.store.status(rid, "running")
             if plan is None:
                 if self.settings.execution_mode != "real_provider" or resume:

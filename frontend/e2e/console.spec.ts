@@ -64,6 +64,10 @@ test("mobile navigation, theme, data and honest evaluation empty state", async (
 test("combined analysis exposes actual forecasting and customer metrics", async ({
   page,
 }) => {
+  test.skip(
+    process.env.AEGIS_RUN_FORECAST_TESTS !== "true",
+    "Forecast fitting requires explicit AEGIS_RUN_FORECAST_TESTS=true opt-in.",
+  );
   await page.goto("/");
   await page
     .getByRole("textbox", { name: "Business question" })

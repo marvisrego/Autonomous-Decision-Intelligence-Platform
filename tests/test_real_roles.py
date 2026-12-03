@@ -326,12 +326,18 @@ def test_report_repairs_once_then_publishes_resolved_facts_or_withholds(repair_s
     class DraftStore(Events):
         draft = None
 
-        def accepted_task(self, *args):
-            return self.draft
+        def __init__(self):
+            self.budgets = {}
+
+        def accepted_task(self, rid, task_id):
+            return self.draft if task_id == "reporting_draft" else self.budgets.get(task_id)
 
         def artifact(self, rid, task_id, value, **kwargs):
             if kwargs.get("validated", True):
-                self.draft = value
+                if task_id == "reporting_draft":
+                    self.draft = value
+                else:
+                    self.budgets[task_id] = value
 
     class Roles(RealRoles):
         def __init__(self, store):
@@ -389,6 +395,10 @@ def test_report_repairs_once_then_publishes_resolved_facts_or_withholds(repair_s
             roles.report_and_judge("run", "Review customers", results)
         assert roles.calls == ["reporting", "reporting"]
         assert store.draft is None
+        assert "report_contract_revision_budget" in store.budgets
+        with pytest.raises(ProviderError, match="CONTRACT_REVISION_EXHAUSTED"):
+            roles.report_and_judge("run", "Review customers", results)
+        assert roles.calls == ["reporting", "reporting"]
 
 
 @pytest.mark.parametrize("effort,expected", [("off", "none"), ("low", "low"), ("high", "high")])
