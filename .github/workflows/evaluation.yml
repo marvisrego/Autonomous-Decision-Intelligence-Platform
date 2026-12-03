@@ -1,0 +1,88 @@
+name: Manual broader evaluation
+on:
+  workflow_dispatch:
+    inputs:
+      run_forecasts:
+        description: "Explicitly start the 12-case forecasting fit matrix on synthetic CI data"
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: manual-evaluation-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  evaluate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      AEGIS_RUNTIME_PROFILE: local
+      EXECUTION_MODE: mock
+      DATABASE_PROFILE: local
+      APP_ENV: test
+      NVIDIA_API_KEY: ""
+      OMP_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_USER: aegis_owner
+          POSTGRES_PASSWORD: aegis_ci_ephemeral
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U aegis_owner"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements/local.lock
+      - name: Install locked evaluation packages
+        run: |
+          python -m pip install --require-hashes -r requirements/local.lock
+          python -m pip install --no-deps -e .
+          python -m pip check
+      - name: Initialize isolated synthetic CI database
+        env:
+          CI_DB_USER: aegis_owner
+          CI_DB_PASSWORD: aegis_ci_ephemeral
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from urllib.parse import quote
+          from aegis.database import setup_local
+          url = f"postgresql://{os.environ['CI_DB_USER']}:{quote(os.environ['CI_DB_PASSWORD'])}@127.0.0.1:55432/postgres"
+          setup_local(url, Path('.env.local'))
+          PY
+          python -m aegis.cli seed
+      - name: Prepare architecture matrix without executing agents or forecasts
+        run: python -m aegis.evaluation_runner --mode prepare --suite full --output evaluation-results/architecture-matrix.json
+      - name: Evaluate customers and optionally owner-started forecasts
+        env:
+          RUN_FORECASTS: ${{ inputs.run_forecasts }}
+        shell: bash
+        run: |
+          args=()
+          section=customers
+          if [ "$RUN_FORECASTS" = "true" ]; then
+            args+=(--run-forecasts)
+            section=all
+          fi
+          python -m aegis.evaluation_stats --section "$section" --output evaluation-results/statistical-results.json "${args[@]}"
+      - name: Audit current Vercel blockers and installed Linux footprint
+        if: always()
+        run: python scripts/check_vercel_readiness.py --measure-installed --output evaluation-results/vercel-readiness.json
+      - name: Retain evaluation reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evaluation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evaluation-results/*.json
+          if-no-files-found: error
+          retention-days: 7

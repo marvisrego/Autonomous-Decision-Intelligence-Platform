@@ -4,6 +4,12 @@ on:
     branches: [dev]
   pull_request:
   workflow_dispatch:
+    inputs:
+      run_forecast_tests:
+        description: "Explicitly allow the browser regression that fits forecasting models"
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -68,6 +74,8 @@ jobs:
           npm run build
           npx playwright install --with-deps chromium
       - name: Browser integration
+        env:
+          AEGIS_RUN_FORECAST_TESTS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_forecast_tests && 'true' || 'false' }}
         run: |
           python -m uvicorn aegis.api:app --host 127.0.0.1 --port 8000 > /tmp/aegis-api.log 2>&1 &
           (cd frontend && npm run dev > /tmp/aegis-ui.log 2>&1) &

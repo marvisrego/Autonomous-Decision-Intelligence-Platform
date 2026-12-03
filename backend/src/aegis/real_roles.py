@@ -393,22 +393,31 @@ class RealRoles:
                 )
         raise ProviderError("REAL_SQL_CORRECTION_EXHAUSTED")
 
-    def report_and_judge(self, rid: str, question: str, results: dict) -> tuple[dict, dict]:
+    def validated_report_draft(
+        self, rid: str, question: str, results: dict
+    ) -> tuple[Narrative, int]:
+        """Common hard-contract safeguard, independent of semantic judging.
+
+        One correction is durably consumed before dispatch, including when its
+        model call fails. A resumed run cannot reset that correction allowance.
+        """
         evidence = evidence_summary(results)
         packed = json.dumps(evidence, default=str)
         fingerprint = hashlib.sha256((question + packed).encode()).hexdigest()
         draft = self.store.accepted_task(rid, "reporting_draft")
+        contract_budget = self.store.accepted_task(rid, "report_contract_revision_budget")
+        if contract_budget and contract_budget.get("input_fingerprint") != fingerprint:
+            raise ProviderError("REAL_REPORT_CACHE_INPUT_MISMATCH")
         if draft is not None:
             if draft.get("input_fingerprint") != fingerprint:
                 raise ProviderError("REAL_REPORT_CACHE_INPUT_MISMATCH")
             report = Narrative.model_validate(draft["narrative"])
             self.store.emit(rid, "report_draft_reused", {})
         else:
+            if contract_budget:
+                raise ProviderError("REAL_REPORT_CONTRACT_REVISION_EXHAUSTED")
             report = self.make_report(rid, question, results, packed)
         revision = draft.get("revision", 1) if draft else 1
-        revision_budget = self.store.accepted_task(rid, "report_revision_budget")
-        if revision_budget:
-            revision = max(revision, revision_budget["revision"])
         for attempt in range(2):
             try:
                 rendered = self.validate_report(report, evidence, results)
@@ -429,6 +438,11 @@ class RealRoles:
                 )
                 if draft is not None or attempt:
                     raise
+                self.store.artifact(
+                    rid,
+                    "report_contract_revision_budget",
+                    {"kind": "report_contract_revision_budget", "input_fingerprint": fingerprint},
+                )
                 self.store.emit(
                     rid, "report_contract_revision", {"code": str(exc), "location": location}
                 )
@@ -454,6 +468,18 @@ class RealRoles:
                     "revision": revision,
                 },
             )
+        return rendered, revision
+
+    def report_and_judge(
+        self, rid: str, question: str, results: dict, *, allow_semantic_revision: bool = True
+    ) -> tuple[dict, dict]:
+        rendered, revision = self.validated_report_draft(rid, question, results)
+        evidence = evidence_summary(results)
+        packed = json.dumps(evidence, default=str)
+        fingerprint = hashlib.sha256((question + packed).encode()).hexdigest()
+        revision_budget = self.store.accepted_task(rid, "report_revision_budget")
+        if revision_budget:
+            revision = max(revision, revision_budget["revision"])
         judge = self.semantic_review(rid, question, packed, rendered, results)
         if judge.decision == "FAIL":
             self.store.artifact(
@@ -467,7 +493,7 @@ class RealRoles:
                 attempt=revision,
                 validated=False,
             )
-            if revision < 2:
+            if revision < 2 and allow_semantic_revision:
                 # Consume the correction before dispatch. A failed model call or
                 # process interruption must not reset the allowance on resume.
                 self.store.artifact(
