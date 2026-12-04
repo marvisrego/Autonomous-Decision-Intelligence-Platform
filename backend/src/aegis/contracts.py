@@ -1,6 +1,6 @@
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 Capability = Literal["revenue", "forecast", "customers", "research"]
 
@@ -35,7 +35,9 @@ class Plan(BaseModel):
 
 
 class RunRequest(BaseModel):
-    question: str = Field(min_length=10, max_length=2000)
+    question: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=10, max_length=2000)
+    ]
     fault: Literal["none", "analytics_once", "analytics_permanent", "optional_research"] = "none"
 
 

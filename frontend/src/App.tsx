@@ -973,6 +973,16 @@ export default function App() {
                           </p>
                         </div>
                       )}
+                      {run.result?.judge?.decision === "EVIDENCE_ONLY" && (
+                        <div className="execution-notice" role="status">
+                          <strong>Verified tool results.</strong>{" "}
+                          {run.error_code === "PROVIDER_DEADLINE_EXCEEDED"
+                            ? "The model timed out before the briefing could be validated."
+                            : "The automated briefing did not pass validation."}{" "}
+                          You can still inspect and download the checked
+                          evidence below. No unreviewed briefing was published.
+                        </div>
+                      )}
                       {!run.result && (
                         <div className="pending">
                           <span className="spinner" />

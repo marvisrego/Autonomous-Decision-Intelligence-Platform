@@ -41,7 +41,7 @@ flowchart TD
     OUT --> UI
 ```
 
-In hosted live mode, LangGraph pauses before `judge` while the durable workflow drafts and reviews the briefing. It then resumes `judge` with the reviewed result. If mandatory evidence is missing or the final review fails, no validated briefing is published. Checkpoints and accepted artifacts let retries reuse successful work instead of repeating it.
+In hosted live mode, LangGraph pauses before `judge` while the durable workflow drafts and reviews the briefing. It then resumes `judge` with the reviewed result. If mandatory evidence is missing, no briefing is published. If the briefing cannot be validated, the run is marked partial and the checked tool results remain viewable and downloadable without unreviewed prose. Checkpoints and accepted artifacts let retries reuse successful work instead of repeating it.
 
 ### Which model does what?
 

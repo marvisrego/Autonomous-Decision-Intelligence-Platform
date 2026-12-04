@@ -1,3 +1,4 @@
+import math
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -64,6 +65,13 @@ def revenue(
     exact_delta = now - before
     assert sum((r["current_aed"] - r["previous_aed"] for r in rows), Decimal(0)) == exact_delta
     top = sorted(contributions, key=lambda r: r["delta"])[:3]
+    category_changes = sorted(
+        (
+            (category, math.fsum(r["delta"] for r in contributions if r["category"] == category))
+            for category in sorted({r["category"] for r in contributions})
+        ),
+        key=lambda row: -abs(row[1]),
+    )
     return {
         "kind": "revenue",
         "currency": "AED",
@@ -74,10 +82,18 @@ def revenue(
         "current_window": [str(current), str(end)],
         "previous_window": [str(previous), str(current - timedelta(days=1))],
         "contributions": contributions,
+        "category_changes": [
+            {"category": category, "delta": delta} for category, delta in category_changes
+        ],
         "monthly": [{"date": str(r["month"]), "revenue": float(r["revenue"])} for r in monthly],
         "findings": [
             f"{r['country']} / {r['category']}: AED {r['delta']:,.2f} contribution to the period change."
             for r in top
+        ]
+        + [
+            "Largest category changes across the selected markets: "
+            + "; ".join(f"{category}: AED {delta:,.2f}" for category, delta in category_changes[:3])
+            + "."
         ],
         "limitations": [
             "Accounting contributions show where the change occurred, not proven causes.",

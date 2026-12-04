@@ -24,6 +24,7 @@ from aegis.real_roles import RealRoles, SemanticJudge, evidence_summary
 from aegis.store import Store
 
 TERMINAL = {"completed", "partial", "failed", "cancelled"}
+REPORT_PHASES = {"draft", "review", "revise", "review_revision", "publish"}
 
 
 class HostedEngine:
@@ -56,6 +57,17 @@ class HostedEngine:
                     if isinstance(exc, ProviderError) and re.fullmatch(r"[A-Z_]{1,80}", str(exc))
                     else "EXECUTION_ERROR"
                 )
+                if phase in REPORT_PHASES and (
+                    code
+                    in {
+                        "PROVIDER_DEADLINE_EXCEEDED",
+                        "PROVIDER_STRUCTURED_OUTPUT_INVALID",
+                        "REAL_STRUCTURED_OUTPUT_FAILED",
+                    }
+                    or code.startswith(("REAL_REPORT_", "REAL_JUDGE_"))
+                    and code != "REAL_REPORT_CACHE_INPUT_MISMATCH"
+                ):
+                    return self._publish_evidence(rid, code)
                 self.store.status(rid, "failed", error=code)
                 self.store.emit(rid, "run_finished", {"status": "failed", "code": code})
                 return "done"
@@ -161,6 +173,8 @@ class HostedEngine:
             draft = self.store.accepted_task(rid, "reporting_draft")
             assert draft is not None
             if draft["revision"] < 2:
+                if self.store.accepted_task(rid, "report_revision_budget"):
+                    return self._publish_evidence(rid, "REAL_REPORT_REVISION_INTERRUPTED")
                 prior = self.store.accepted_task(rid, "hosted_review_1")
                 assert prior is not None
                 self.store.artifact(
@@ -179,9 +193,23 @@ class HostedEngine:
                     "Address the semantic review using only the supplied evidence: "
                     + prior["verdict"]["explanation"],
                 )
-                self.roles.validate_report(
-                    revised, evidence_summary(state["results"]), state["results"]
-                )
+                try:
+                    self.roles.validate_report(
+                        revised, evidence_summary(state["results"]), state["results"]
+                    )
+                except ProviderError as exc:
+                    self.store.artifact(
+                        rid,
+                        "reporting_rejected",
+                        {
+                            "kind": "rejected_report",
+                            "code": str(exc),
+                            "narrative": revised.model_dump(),
+                        },
+                        attempt=3,
+                        validated=False,
+                    )
+                    raise
                 fingerprint = hashlib.sha256((run["question"] + packed).encode()).hexdigest()
                 self.store.artifact(
                     rid,
@@ -209,18 +237,33 @@ class HostedEngine:
             if review.get("input_fingerprint") != fingerprint:
                 raise ProviderError("REAL_REPORT_CACHE_INPUT_MISMATCH")
             judge = SemanticJudge.model_validate(review["verdict"])
-            with psycopg.connect(
-                self.settings.checkpoint_database_url.get_secret_value(),
-                autocommit=True,
-                row_factory=dict_row,
-                prepare_threshold=0,
-            ) as conn:
-                graph = self.engine.build(
-                    PostgresSaver(conn), briefing=(narrative.model_dump(), judge.model_dump())
-                )
-                graph.invoke(None, {"configurable": {"thread_id": rid}, "recursion_limit": 30})
-            return "done"
+            if judge.decision == "FAIL":
+                return self._publish_evidence(rid, "REPORT_REVIEW_REJECTED")
+            return self._publish(rid, narrative.model_dump(), judge.model_dump())
         raise ProviderError("HOSTED_PHASE_INVALID")
+
+    def _publish_evidence(self, rid: str, code: str) -> str:
+        return self._publish(
+            rid,
+            None,
+            {
+                "decision": "EVIDENCE_ONLY",
+                "reason_code": code,
+                "report_claims_valid": None,
+                "question_addressed": None,
+            },
+        )
+
+    def _publish(self, rid: str, narrative: dict | None, judge: dict) -> str:
+        with psycopg.connect(
+            self.settings.checkpoint_database_url.get_secret_value(),
+            autocommit=True,
+            row_factory=dict_row,
+            prepare_threshold=0,
+        ) as conn:
+            graph = self.engine.build(PostgresSaver(conn), briefing=(narrative, judge))
+            graph.invoke(None, {"configurable": {"thread_id": rid}, "recursion_limit": 30})
+        return "done"
 
     def _tools(self, rid: str, plan: Plan, data: dict) -> str:
         with psycopg.connect(
