@@ -67,6 +67,16 @@ class Settings(BaseSettings):
     max_openrouter_daily_calls: int = Field(default=0, ge=0, le=0)
     provider_timeout_seconds: float = Field(default=60, ge=1, le=90)
     fault_injection_enabled: bool = False
+    public_guest_runs_enabled: bool = False
+
+    @property
+    def guest_runs_available(self) -> bool:
+        return (
+            self.public_guest_runs_enabled
+            and self.app_env == "production"
+            and self.execution_backend == "vercel_workflow"
+            and self.execution_mode == "real_provider"
+        )
 
     @classmethod
     def from_profile(cls, profile: str, **overrides) -> "Settings":

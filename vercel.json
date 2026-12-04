@@ -6,7 +6,8 @@
     "APP_ENV": "production",
     "AEGIS_RUNTIME_PROFILE": "cloud",
     "EXECUTION_BACKEND": "vercel_workflow",
-    "ARTIFACT_BACKEND": "postgres"
+    "ARTIFACT_BACKEND": "postgres",
+    "PUBLIC_GUEST_RUNS_ENABLED": "true"
   },
   "functions": {
     "app.py": {

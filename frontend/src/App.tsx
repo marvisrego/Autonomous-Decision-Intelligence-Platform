@@ -26,6 +26,9 @@ type Config = {
   supabase_url: string;
   supabase_publishable_key: string;
   fault_injection_enabled: boolean;
+  guest_runs_enabled?: boolean;
+  guest_session_active?: boolean;
+  guest_daily_limit?: number;
   limitations: string[];
 };
 type Dataset = {
@@ -187,6 +190,7 @@ export default function App() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loginOpen, setLoginOpen] = useState(false);
+  const guestMode = Boolean(config?.guest_runs_enabled && !session);
   const queryRef = useRef<HTMLTextAreaElement>(null);
   const client = useMemo(
     () =>
@@ -263,7 +267,10 @@ export default function App() {
     }
   }, [request]);
   useEffect(() => {
-    if (config && (config.environment === "development" || session))
+    if (
+      config &&
+      (config.environment === "development" || session || config.guest_session_active)
+    )
       void refresh();
   }, [config, session, refresh]);
 
@@ -278,7 +285,7 @@ export default function App() {
         setRecorded(data.runs);
         if (config.environment === "production" && !session) {
           setDataset(data.dataset);
-          setConnection("Recorded demo");
+          setConnection(config.guest_runs_enabled ? "Guest access" : "Recorded demo");
           if (data.runs[0])
             setRunId((previous) => previous || data.runs[0].run_id);
         }
@@ -383,7 +390,7 @@ export default function App() {
 
   const submit = async () => {
     if (question.trim().length < 10 || busy) return;
-    if (config?.environment === "production" && !session) {
+    if (config?.environment === "production" && !session && !guestMode) {
       setLoginOpen(true);
       return;
     }
@@ -620,11 +627,25 @@ export default function App() {
               <button
                 className="small-button"
                 onClick={() => {
-                  if (session) void client.auth.signOut();
-                  else setLoginOpen(true);
+                  if (!session) {
+                    setLoginOpen(true);
+                    return;
+                  }
+                  void client.auth.signOut().then(({ error }) => {
+                    if (error) {
+                      setError(error.message);
+                      return;
+                    }
+                    setHistory([]);
+                    setRun(null);
+                    setRunId(recorded[0]?.run_id || null);
+                    setEvents([]);
+                    setView("workspace");
+                    setTab("findings");
+                  });
                 }}
               >
-                {session ? "Sign out" : "Sign in"}
+                {session ? "Sign out" : guestMode ? "Tester sign-in" : "Sign in"}
               </button>
             ) : (
               <span className="avatar" title="Local development owner">
@@ -705,7 +726,7 @@ export default function App() {
                       : "Data not connected"}
                   </span>
                   <div className="run-controls">
-                    {config?.fault_injection_enabled && (
+                    {config?.fault_injection_enabled && !guestMode && (
                       <select
                         aria-label="Controlled fault"
                         value={fault}
@@ -736,6 +757,14 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+                {guestMode && (
+                  <p className="guest-note">
+                    No sign-in required. Ask about revenue, customer retention,
+                    or internal definitions. {config?.guest_daily_limit} runs per
+                    browser per day, while public slots last. Forecasts are
+                    available in the recorded examples.
+                  </p>
+                )}
               </section>
               {!run && (
                 <section className="example-grid">
@@ -770,7 +799,7 @@ export default function App() {
                       <span className={`status ${run.status}`}>
                         {run.status}
                       </span>
-                      {(run.status === "interrupted" ||
+                      {!guestMode && (run.status === "interrupted" ||
                         (run.status === "failed" &&
                           !run.result?.review &&
                           run.result?.failures.workflow &&
@@ -956,7 +985,11 @@ export default function App() {
                             {active(run.status)
                               ? "Open the execution graph or event log to inspect actual progress."
                               : run.error_code === "CLARIFICATION_REQUIRED"
-                                ? "Ask for revenue diagnostics, a 30/60/90-day forecast, customer inactivity, or an internal metric or policy definition."
+                                ? guestMode
+                                  ? "Ask about revenue, customer inactivity, or an internal metric or policy definition."
+                                  : "Ask for revenue diagnostics, a 30/60/90-day forecast, customer inactivity, or an internal metric or policy definition."
+                                : run.error_code === "GUEST_FORECAST_UNAVAILABLE"
+                                  ? "Guest runs don’t fit forecasts. Open the recorded forecast, or ask a question without a forecast."
                                 : run.error_code ||
                                   "No accepted outputs are available."}
                           </p>
