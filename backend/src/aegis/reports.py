@@ -13,6 +13,10 @@ def html_report(run: dict) -> str:
         f"<p>{html.escape(run['question'])}</p>",
         f"<p>Status: {html.escape(run['status'])}. Execution: {html.escape(run['execution_type'])}. All business data is synthetic.</p>",
     ]
+    if run.get("is_example"):
+        parts.append(
+            "<p><strong>Recorded example.</strong> This is a previously executed synthetic-data analysis, not a newly trained or live result.</p>"
+        )
     briefing = result.get("report")
     if (
         briefing

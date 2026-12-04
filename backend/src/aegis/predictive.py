@@ -131,6 +131,7 @@ def forecasting(
             "test_period": [str(series.index[-horizon]), str(series.index[-1])],
             "lineage": lineage,
         },
+        enabled=settings.execution_backend != "vercel_workflow",
     )
     return {
         "kind": "forecast",
@@ -357,6 +358,7 @@ def customer_intelligence(
             "shap": shap_summary,
         },
         model_dir / "inactivity.joblib" if model_dir else None,
+        enabled=settings.execution_backend != "vercel_workflow",
     )
     return {
         "kind": "customers",

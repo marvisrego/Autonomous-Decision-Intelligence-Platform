@@ -1,4 +1,5 @@
 import os
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -9,9 +10,20 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=(".env", ".env.local"), extra="ignore", case_sensitive=False
+        env_file=(".env", ".env.local"),
+        extra="ignore",
+        case_sensitive=False,
+        hide_input_in_errors=True,
     )
-    app_env: Literal["development", "test", "production"] = "development"
+    app_env: Literal["development", "test", "production"] = Field(
+        default_factory=lambda: "production" if os.environ.get("VERCEL") == "1" else "development"
+    )
+    execution_backend: Literal["local", "vercel_workflow"] = Field(
+        default_factory=lambda: "vercel_workflow" if os.environ.get("VERCEL") == "1" else "local"
+    )
+    artifact_backend: Literal["local", "postgres"] = Field(
+        default_factory=lambda: "postgres" if os.environ.get("VERCEL") == "1" else "local"
+    )
     execution_mode: Literal["mock", "real_provider"] = "mock"
     database_profile: Literal["local", "cloud"] = "local"
     business_database_readonly_url: SecretStr = SecretStr("")
@@ -39,7 +51,13 @@ class Settings(BaseSettings):
     supabase_publishable_key: str = ""
     supabase_jwt_audience: str = "authenticated"
     allowed_origins: str = "http://localhost:5173"
-    artifact_root: Path = Path("artifacts")
+    artifact_root: Path = Field(
+        default_factory=lambda: (
+            Path(tempfile.gettempdir()) / "aegis-compute"
+            if os.environ.get("VERCEL") == "1"
+            else Path("artifacts")
+        )
+    )
     max_active_runs: int = Field(default=1, ge=1, le=4)
     max_query_rows: int = Field(default=10000, ge=1, le=10000)
     query_timeout_ms: int = Field(default=10000, ge=100, le=15000)
@@ -60,6 +78,21 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_mode(self) -> "Settings":
+        if self.execution_backend == "vercel_workflow" and self.artifact_root == Path("artifacts"):
+            self.artifact_root = Path(tempfile.gettempdir()) / "aegis-compute"
+        if os.environ.get("VERCEL") == "1" and (
+            self.app_env != "production"
+            or self.database_profile != "cloud"
+            or self.execution_backend != "vercel_workflow"
+            or self.artifact_backend != "postgres"
+        ):
+            raise ValueError(
+                "Vercel requires production auth, cloud data, durable workflows and PostgreSQL artifacts"
+            )
+        if self.execution_backend == "vercel_workflow" and self.provider_timeout_seconds > 60:
+            raise ValueError(
+                "Hosted workflow calls must use a provider deadline at most 60 seconds"
+            )
         if self.execution_mode == "real_provider":
             required = (
                 self.nvidia_api_key.get_secret_value(),
@@ -93,4 +126,5 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings.from_profile(os.environ.get("AEGIS_RUNTIME_PROFILE", "local"))
+    default_profile = "cloud" if os.environ.get("VERCEL") == "1" else "local"
+    return Settings.from_profile(os.environ.get("AEGIS_RUNTIME_PROFILE", default_profile))

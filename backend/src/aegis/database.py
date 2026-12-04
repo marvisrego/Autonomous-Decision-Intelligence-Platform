@@ -11,8 +11,6 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from aegis.config import Settings
-from aegis.data import generate, validate
-from aegis.schema import migrate
 
 
 def connection(settings: Settings, reader: bool = False) -> psycopg.Connection[dict[str, Any]]:
@@ -33,6 +31,8 @@ def require_local(url: str) -> None:
 
 
 def setup_local(admin_url: str, env_path: Path) -> None:
+    from aegis.schema import migrate
+
     require_local(admin_url)
     parts = urlsplit(admin_url)
     target_url = admin_url.rsplit("/", 1)[0] + "/aegis"
@@ -101,6 +101,8 @@ def seed_local(admin_url: str, seed: int = 42, profile: str = "small") -> dict:
 
 def seed_database(admin_url: str, seed: int = 42, profile: str = "small") -> dict:
     """Shared loader; remote callers must verify their explicitly approved target first."""
+    from aegis.data import generate, validate
+
     version, data, oracle = generate(seed, profile)
     manifest = validate(data)
     manifest.update({"dataset_version": str(version), "profile": profile, "seed": seed})
@@ -188,6 +190,18 @@ def active_dataset(settings: Settings) -> dict:
         ).fetchone()
     if not row:
         raise RuntimeError("NO_ACTIVE_DATASET")
+    return {**row, "dataset_version": str(row["dataset_version"]), "end_date": str(row["end_date"])}
+
+
+def dataset_version(settings: Settings, version: str) -> dict:
+    """A running analysis stays pinned even if a different dataset becomes active."""
+    with connection(settings) as conn:
+        row = conn.execute(
+            "SELECT dataset_version,profile,end_date,manifest FROM app.datasets WHERE dataset_version=%s",
+            (version,),
+        ).fetchone()
+    if not row:
+        raise RuntimeError("DATASET_UNAVAILABLE")
     return {**row, "dataset_version": str(row["dataset_version"]), "end_date": str(row["end_date"])}
 
 

@@ -19,6 +19,7 @@ const ForecastChart = lazy(() =>
 );
 
 type Config = {
+  execution_backend?: string;
   execution_type: string;
   environment: string;
   database_profile: string;
@@ -98,6 +99,9 @@ type Customers = {
   limitations: string[];
 };
 type Run = {
+  is_example?: boolean;
+  title?: string;
+  events?: Event[];
   run_id: string;
   question: string;
   status: string;
@@ -105,6 +109,7 @@ type Run = {
   error_code?: string;
   created_at: string;
   result?: {
+    database_profile?: string;
     results: {
       revenue?: Revenue;
       forecast?: Forecast;
@@ -163,6 +168,7 @@ export default function App() {
   const [config, setConfig] = useState<Config | null>(null);
   const [dataset, setDataset] = useState<Dataset | null>(null);
   const [history, setHistory] = useState<Run[]>([]);
+  const [recorded, setRecorded] = useState<Run[]>([]);
   const [run, setRun] = useState<Run | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
   const [streamEpoch, setStreamEpoch] = useState(0);
@@ -197,7 +203,9 @@ export default function App() {
     fetch("/api/config")
       .then((r) => {
         if (!r.ok)
-          throw Error("Backend unavailable. Start the API, then retry.");
+          throw Error(
+            "Backend unavailable. Check the deployment configuration, then retry.",
+          );
         return r.json();
       })
       .then(setConfig)
@@ -260,11 +268,45 @@ export default function App() {
   }, [config, session, refresh]);
 
   useEffect(() => {
+    if (!config) return;
+    const abort = new AbortController();
+    void request<{ dataset: Dataset; runs: Run[] }>("/api/examples", {
+      signal: abort.signal,
+    })
+      .then((data) => {
+        if (abort.signal.aborted) return;
+        setRecorded(data.runs);
+        if (config.environment === "production" && !session) {
+          setDataset(data.dataset);
+          setConnection("Recorded demo");
+          if (data.runs[0])
+            setRunId((previous) => previous || data.runs[0].run_id);
+        }
+      })
+      .catch(() => {
+        /* Existing/private deployments can omit published examples. */
+      });
+    return () => abort.abort();
+  }, [config, request, session]);
+
+  useEffect(() => {
     if (!runId) return;
     const abort = new AbortController();
     let cursor = 0;
     setEvents([]);
     setError("");
+    if (recorded.some((item) => item.run_id === runId)) {
+      void request<Run>(`/api/examples/${runId}`, { signal: abort.signal })
+        .then((detail) => {
+          if (abort.signal.aborted) return;
+          setRun(detail);
+          setEvents(detail.events || []);
+        })
+        .catch((e) => {
+          if (!abort.signal.aborted) setError((e as Error).message);
+        });
+      return () => abort.abort();
+    }
     const watch = async () => {
       let retries = 0;
       while (!abort.signal.aborted && retries < 4) {
@@ -317,25 +359,34 @@ export default function App() {
           if (abort.signal.aborted) return;
           setRun(final);
           if (!active(final.status)) return;
+          // A bounded serverless stream closes normally and is reopened with
+          // the durable cursor. Only consecutive failures spend retry budget.
+          retries = 0;
         } catch (e) {
           if (abort.signal.aborted) return;
-          if (retries === 3) {
+          retries++;
+          if (retries >= 4) {
             setError(
               "Stream disconnected. Select this analysis from history to reconnect.",
             );
             return;
           }
         }
-        retries++;
-        await new Promise((resolve) => setTimeout(resolve, 500 * retries));
+        await new Promise((resolve) =>
+          setTimeout(resolve, 500 * Math.max(1, retries)),
+        );
       }
     };
     void watch();
     return () => abort.abort();
-  }, [runId, headers, request, refresh, streamEpoch]);
+  }, [runId, headers, request, refresh, streamEpoch, recorded]);
 
   const submit = async () => {
     if (question.trim().length < 10 || busy) return;
+    if (config?.environment === "production" && !session) {
+      setLoginOpen(true);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -363,14 +414,14 @@ export default function App() {
     if (!runId) return;
     try {
       const response = await fetch(
-        `/api/runs/${runId}/report?format=${format}`,
+        `/api/${run?.is_example ? "examples" : "runs"}/${runId}/report?format=${format}`,
         { headers: headers() },
       );
       if (!response.ok) throw Error("Report is not available yet");
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
       link.href = url;
-      link.download = `aegis-${runId}.${format}`;
+      link.download = `aegis-${run?.is_example ? "recorded-" : ""}${runId}.${format}`;
       link.click();
       URL.revokeObjectURL(url);
     } catch (e) {
@@ -531,7 +582,7 @@ export default function App() {
             </small>
           </div>
           <a
-            href="https://github.com/marvisrego/Autonomous-Decision-Intelligence-Platform/tree/dev"
+            href="https://github.com/marvisrego/Autonomous-Decision-Intelligence-Platform"
             target="_blank"
             rel="noreferrer"
           >
@@ -601,7 +652,12 @@ export default function App() {
               <section className="intro">
                 <div className="eyebrow">
                   <span className="accent-line" /> ANALYSIS STUDIO{" "}
-                  <span className="version-tag">V0.1 / LOCAL</span>
+                  <span className="version-tag">
+                    V0.1 /{" "}
+                    {config?.execution_backend === "vercel_workflow"
+                      ? "VERCEL MODE"
+                      : "LOCAL"}
+                  </span>
                 </div>
                 <h1>
                   Better questions.
@@ -764,14 +820,24 @@ export default function App() {
                       )}
                     </div>
                   </div>
-                  <div className="execution-notice">
+                  <div
+                    className={`execution-notice ${run.is_example ? "recorded-notice" : ""}`}
+                  >
                     <span className="live-dot" />
-                    {run.execution_type.toUpperCase()} ORCHESTRATION{" "}
+                    <strong className="execution-label">
+                      {run.is_example
+                        ? "RECORDED EXAMPLE"
+                        : `${run.execution_type.toUpperCase()} ORCHESTRATION`}
+                    </strong>{" "}
                     <span>
-                      {liveProvider
-                        ? "Live NVIDIA roles, validated PostgreSQL analysis and hybrid knowledge retrieval."
-                        : "Actual PostgreSQL queries and numerical computation. No live LLM calls."}
-                      {config?.database_profile === "cloud"
+                      {run.is_example
+                        ? "Actual prior NVIDIA execution on synthetic data. Viewing this example starts no new model runs."
+                        : liveProvider
+                          ? "Live NVIDIA roles, validated PostgreSQL analysis and hybrid knowledge retrieval."
+                          : "Actual PostgreSQL queries and numerical computation. No live LLM calls."}
+                      {(run.is_example
+                        ? run.result?.database_profile
+                        : config?.database_profile) === "cloud"
                         ? " Sources: Supabase + Qdrant."
                         : " Sources: local PostgreSQL."}
                     </span>
@@ -962,6 +1028,30 @@ export default function App() {
               <p className="muted">
                 Durable run records from the connected database.
               </p>
+              {recorded.length > 0 && (
+                <section
+                  className="recorded-examples"
+                  aria-label="Recorded examples"
+                >
+                  <h2>Recorded examples</h2>
+                  <p className="muted">
+                    Inspect real, previously executed analyses. No sign-in or
+                    new model calls are needed.
+                  </p>
+                  <div className="recorded-list">
+                    {recorded.map((item) => (
+                      <button
+                        className="small-button"
+                        key={item.run_id}
+                        onClick={() => choose(item.run_id)}
+                      >
+                        {item.title || item.question}
+                        <span className="tiny-badge">RECORDED</span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
               <div className="history-list">
                 {history.length ? (
                   history.map((r) => (

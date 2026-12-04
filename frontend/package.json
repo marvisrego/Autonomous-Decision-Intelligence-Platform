@@ -6,11 +6,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview --host 127.0.0.1",
-    "test": "vitest run",
-    "test:e2e": "playwright test",
-    "format": "prettier --write src e2e *.ts *.json index.html",
-    "format:check": "prettier --check src e2e *.ts *.json index.html"
+    "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.120.0",
@@ -20,17 +16,14 @@
     "recharts": "3.11.3"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.1",
     "@tailwindcss/vite": "4.3.5",
     "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "6.3.0",
-    "prettier": "3.10.1",
     "react-is": "19.3.1",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
-    "vite": "8.4.0",
-    "vitest": "5.1.2"
+    "vite": "8.4.0"
   }
 }

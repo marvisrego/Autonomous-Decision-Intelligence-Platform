@@ -1,0 +1,2989 @@
+{
+  "schema_version": 1,
+  "dataset": {
+    "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7",
+    "profile": "small",
+    "end_date": "2025-12-31",
+    "row_counts": {
+      "orders": 6000,
+      "returns": 582,
+      "calendar": 1461,
+      "fx_rates": 4383,
+      "payments": 5774,
+      "products": 200,
+      "countries": 3,
+      "customers": 1000,
+      "inventory": 600,
+      "shipments": 5774,
+      "suppliers": 10,
+      "categories": 5,
+      "warehouses": 3,
+      "order_items": 13745,
+      "shipment_items": 13235,
+      "support_tickets": 2773,
+      "business_targets": 12,
+      "country_calendar": 4383,
+      "customer_reviews": 1055,
+      "customer_sessions": 6000,
+      "inventory_movements": 13835,
+      "marketing_campaigns": 12
+    }
+  },
+  "runs": [
+    {
+      "run_id": "c4f3d597-aed3-4527-9212-416e6ca7889a",
+      "title": "Complete analyst workflow",
+      "question": "Across all countries, diagnose the recent net revenue change, forecast the next 30 days of revenue, summarize the customer scoring population and measured inactivity-model performance, and explain the internal revenue and inactivity definitions. Distinguish predicted risks from observed inactive customers and state limitations.",
+      "status": "completed",
+      "execution_type": "real_provider",
+      "created_at": "2026-12-02T11:43:13.397395+00:00",
+      "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7",
+      "result": {
+        "plan": {
+          "tasks": [
+            {
+              "task_id": "revenue",
+              "mandatory": true,
+              "acceptance": [
+                "Diagnose recent net revenue change across all countries"
+              ],
+              "capability": "revenue",
+              "dependencies": []
+            },
+            {
+              "task_id": "forecast",
+              "mandatory": true,
+              "acceptance": [
+                "Forecast revenue for the next 30 days"
+              ],
+              "capability": "forecast",
+              "dependencies": []
+            },
+            {
+              "task_id": "customers",
+              "mandatory": true,
+              "acceptance": [
+                "Summarize customer scoring population and measured inactivity-model performance"
+              ],
+              "capability": "customers",
+              "dependencies": []
+            },
+            {
+              "task_id": "research",
+              "mandatory": false,
+              "acceptance": [
+                "Explain internal revenue and inactivity definitions",
+                "Distinguish predicted risks from observed inactive customers",
+                "State limitations"
+              ],
+              "capability": "research",
+              "dependencies": []
+            }
+          ],
+          "country": null,
+          "horizon": 30
+        },
+        "judge": {
+          "decision": "PASS",
+          "explanation": "All four report claims match their task evidence: revenue current/change/% and country contributions (AE -13512.0599, GB -12716.23714468, SA -12106.8591939) reconcile exactly to the total delta; forecast total, window, naive model, and WAPE match; customer population (400 eligible), unknown observed inactive count, and ROC AUC match; research claims match the cited canonical chunks verbatim. Claims are explicitly framed as accounting contributions/heuristics, not causal or retention-uplift effects, and limitations are stated. The original question is fully covered: cross-country revenue diagnosis, 30-day forecast, scoring population and model performance, revenue/inactivity definitions, risk",
+          "checked_task_ids": [
+            "revenue",
+            "forecast",
+            "customers",
+            "research"
+          ],
+          "question_addressed": true,
+          "report_claims_valid": true
+        },
+        "report": {
+          "claims": [
+            {
+              "text": "Current revenue: AED 88445.59702518. Change against the prior window: -30.237362731885597 percent. Country contributions to the AED change: AE -13512.0599; GB -12716.23714468; SA -12106.8591939. These are accounting contributions, not causal effects.",
+              "task_id": "revenue",
+              "citation_chunk_ids": []
+            },
+            {
+              "text": "Forecast total: AED 24800.4224925 over 30 days, from 2026-01-01 through 2026-01-30, using naive. Held-out WAPE: 0.66865047143069. Daily empirical intervals are not a calibrated interval for the horizon total.",
+              "task_id": "forecast",
+              "citation_chunk_ids": []
+            },
+            {
+              "text": "400 customers are eligible for risk scoring; observed current inactivity is unknown. Held-out ROC AUC: 0.5285714285714286. Risks are predictions, not observed outcomes.",
+              "task_id": "customers",
+              "citation_chunk_ids": []
+            },
+            {
+              "text": "Inactivity probability multiplied by historical AED monetary value is a prioritization heuristic. Net merchandise revenue is the sum of completed order-item quantity times native-currency unit price, less the line discount, converted to AED using the synthetic FX rate on the completion date. The initial target is no completed purchase in the following 90 days. A country filter must apply to both comparison windows.",
+              "task_id": "research",
+              "citation_chunk_ids": [
+                "6fdcf5b4-e625-5ae3-9a78-688fd4d4b551",
+                "58de7e38-acae-5472-8edd-015783c3971c",
+                "ddf02780-1221-56d9-b7e9-29872eec261a",
+                "aea7669b-fade-5960-bc7c-9ec1d0945f5d"
+              ]
+            }
+          ],
+          "limitations": [
+            "All business data is synthetic.",
+            "Model predictions and accounting contributions do not establish causal effects or retention uplift."
+          ]
+        },
+        "results": {
+          "revenue": {
+            "kind": "revenue",
+            "delta": -38335.15623858,
+            "checks": {
+              "source_rows_present": true,
+              "decomposition_reconciles": true
+            },
+            "current": 88445.59702518,
+            "lineage": [
+              {
+                "query": "SELECT d.country_code AS country_code, c.name AS category, SUM(CASE WHEN d.date >= %(current)s THEN d.net_sales_aed ELSE 0 END) AS current_aed, SUM(CASE WHEN d.date < %(current)s THEN d.net_sales_aed ELSE 0 END) AS previous_aed FROM business.daily_sales d JOIN business.categories c ON d.dataset_version = c.dataset_version AND d.category_id = c.category_id WHERE d.dataset_version = %(dataset_version)s AND d.date BETWEEN %(previous)s AND %(end)s AND (%(country)s::text IS NULL OR d.country_code = %(country)s) GROUP BY d.country_code, c.name",
+                "row_count": 15,
+                "parameters": {
+                  "end": "2025-12-31",
+                  "country": "None",
+                  "current": "2025-10-03",
+                  "previous": "2025-07-05",
+                  "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7"
+                },
+                "query_hash": "22a923a3d4ea2507ef829c076d2f44a2787d6d7e2773f989bcc2f340615f1d96",
+                "independent_contract_query_hash": "15d53de59d9569c7568914c3c78d6cfe2851f8306a92d9da2309c5d62b0a84c5"
+              },
+              {
+                "query": "SELECT date_trunc('month',date)::date AS month,sum(net_sales_aed) AS revenue\n        FROM business.daily_sales WHERE dataset_version=%(dataset_version)s\n        AND (%(country)s::text IS NULL OR country_code=%(country)s) GROUP BY 1 ORDER BY 1",
+                "row_count": 48,
+                "parameters": {
+                  "end": "2025-12-31",
+                  "country": "None",
+                  "current": "2025-10-03",
+                  "previous": "2025-07-05",
+                  "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7"
+                },
+                "query_hash": "1ec965fa81a72bfc4e5cd6e4d34f86b8e05058c3333771c0a9db1bae5fba1702"
+              }
+            ],
+            "monthly": [
+              {
+                "date": "2022-01-01",
+                "revenue": 50973.19314398
+              },
+              {
+                "date": "2022-02-01",
+                "revenue": 33495.21165004
+              },
+              {
+                "date": "2022-03-01",
+                "revenue": 52972.06817426
+              },
+              {
+                "date": "2022-04-01",
+                "revenue": 30636.12011107
+              },
+              {
+                "date": "2022-05-01",
+                "revenue": 27361.05694535
+              },
+              {
+                "date": "2022-06-01",
+                "revenue": 37132.59769122
+              },
+              {
+                "date": "2022-07-01",
+                "revenue": 40608.52013935
+              },
+              {
+                "date": "2022-08-01",
+                "revenue": 46696.08606988
+              },
+              {
+                "date": "2022-09-01",
+                "revenue": 52111.86949467
+              },
+              {
+                "date": "2022-10-01",
+                "revenue": 52005.29338284
+              },
+              {
+                "date": "2022-11-01",
+                "revenue": 55939.01029136
+              },
+              {
+                "date": "2022-12-01",
+                "revenue": 61791.58340851
+              },
+              {
+                "date": "2023-01-01",
+                "revenue": 46094.85126516
+              },
+              {
+                "date": "2023-02-01",
+                "revenue": 44327.87371947
+              },
+              {
+                "date": "2023-03-01",
+                "revenue": 39417.66579411
+              },
+              {
+                "date": "2023-04-01",
+                "revenue": 30774.18546837
+              },
+              {
+                "date": "2023-05-01",
+                "revenue": 35228.7905761
+              },
+              {
+                "date": "2023-06-01",
+                "revenue": 39165.30812925
+              },
+              {
+                "date": "2023-07-01",
+                "revenue": 40947.49015132
+              },
+              {
+                "date": "2023-08-01",
+                "revenue": 39521.26420726
+              },
+              {
+                "date": "2023-09-01",
+                "revenue": 55938.84878033
+              },
+              {
+                "date": "2023-10-01",
+                "revenue": 43104.26429446
+              },
+              {
+                "date": "2023-11-01",
+                "revenue": 45492.28091349
+              },
+              {
+                "date": "2023-12-01",
+                "revenue": 57290.52013011
+              },
+              {
+                "date": "2024-01-01",
+                "revenue": 53257.6254409
+              },
+              {
+                "date": "2024-02-01",
+                "revenue": 40546.0814065
+              },
+              {
+                "date": "2024-03-01",
+                "revenue": 38715.48540991
+              },
+              {
+                "date": "2024-04-01",
+                "revenue": 38302.46996696
+              },
+              {
+                "date": "2024-05-01",
+                "revenue": 40924.06157453
+              },
+              {
+                "date": "2024-06-01",
+                "revenue": 38307.74252057
+              },
+              {
+                "date": "2024-07-01",
+                "revenue": 38271.5030326
+              },
+              {
+                "date": "2024-08-01",
+                "revenue": 48737.50294302
+              },
+              {
+                "date": "2024-09-01",
+                "revenue": 43787.72182901
+              },
+              {
+                "date": "2024-10-01",
+                "revenue": 60437.3552529
+              },
+              {
+                "date": "2024-11-01",
+                "revenue": 52049.53675955
+              },
+              {
+                "date": "2024-12-01",
+                "revenue": 50248.95620435
+              },
+              {
+                "date": "2025-01-01",
+                "revenue": 56087.0483027
+              },
+              {
+                "date": "2025-02-01",
+                "revenue": 31340.38570742
+              },
+              {
+                "date": "2025-03-01",
+                "revenue": 43113.12549556
+              },
+              {
+                "date": "2025-04-01",
+                "revenue": 34901.63294248
+              },
+              {
+                "date": "2025-05-01",
+                "revenue": 33733.48906485
+              },
+              {
+                "date": "2025-06-01",
+                "revenue": 26037.26435167
+              },
+              {
+                "date": "2025-07-01",
+                "revenue": 34561.3581538
+              },
+              {
+                "date": "2025-08-01",
+                "revenue": 44801.31399575
+              },
+              {
+                "date": "2025-09-01",
+                "revenue": 48009.1533937
+              },
+              {
+                "date": "2025-10-01",
+                "revenue": 30381.66097073
+              },
+              {
+                "date": "2025-11-01",
+                "revenue": 28257.49906381
+              },
+              {
+                "date": "2025-12-01",
+                "revenue": 33221.81224569
+              }
+            ],
+            "artifact": {
+              "checksum": "af52e7fde8b6761981bd0a1c555c8630f3feb052d5115cc1c2eb8cf9c82c91d5",
+              "artifact_id": "dc160fa9-26c8-4ce5-aec9-0179fd2a5290"
+            },
+            "currency": "AED",
+            "findings": [
+              "SA / Electronics: AED -8,794.55 contribution to the period change.",
+              "AE / Electronics: AED -8,322.93 contribution to the period change.",
+              "GB / Electronics: AED -7,097.02 contribution to the period change."
+            ],
+            "previous": 126780.75326376,
+            "change_pct": -30.237362731885597,
+            "validation": {
+              "checks": {
+                "finite_numbers": true,
+                "source_lineage": true,
+                "source_rows_present": true,
+                "decomposition_reconciles": true
+              },
+              "decision": "PASS",
+              "judge_type": "deterministic",
+              "llm_judge_executed": false
+            },
+            "limitations": [
+              "Accounting contributions show where the change occurred, not proven causes.",
+              "Synthetic currency rates; merchandise sales exclude tax and shipping.",
+              "LLM-generated SQL was reconciled against an independent metric-contract query."
+            ],
+            "contributions": [
+              {
+                "delta": -8322.9339,
+                "country": "AE",
+                "current": 3222.7325,
+                "category": "Electronics",
+                "previous": 11545.6664
+              },
+              {
+                "delta": -2643.4677,
+                "country": "AE",
+                "current": 7310.9074,
+                "category": "Fashion",
+                "previous": 9954.3751
+              },
+              {
+                "delta": -1096.5519,
+                "country": "AE",
+                "current": 6275.625,
+                "category": "Home & Living",
+                "previous": 7372.1769
+              },
+              {
+                "delta": 958.393,
+                "country": "AE",
+                "current": 5567.4399,
+                "category": "Outdoors",
+                "previous": 4609.0469
+              },
+              {
+                "delta": -2407.4994,
+                "country": "AE",
+                "current": 8032.3517,
+                "category": "Wellness",
+                "previous": 10439.8511
+              },
+              {
+                "delta": -7097.02372606,
+                "country": "GB",
+                "current": 1663.47496156,
+                "category": "Electronics",
+                "previous": 8760.49868762
+              },
+              {
+                "delta": 373.63360783,
+                "country": "GB",
+                "current": 5053.8064896,
+                "category": "Fashion",
+                "previous": 4680.17288177
+              },
+              {
+                "delta": -2796.26591262,
+                "country": "GB",
+                "current": 3508.11715696,
+                "category": "Home & Living",
+                "previous": 6304.38306958
+              },
+              {
+                "delta": -1671.13540541,
+                "country": "GB",
+                "current": 3155.65843738,
+                "category": "Outdoors",
+                "previous": 4826.79384279
+              },
+              {
+                "delta": -1525.44570842,
+                "country": "GB",
+                "current": 5825.20474738,
+                "category": "Wellness",
+                "previous": 7350.6504558
+              },
+              {
+                "delta": -8794.5510417,
+                "country": "SA",
+                "current": 4244.23001715,
+                "category": "Electronics",
+                "previous": 13038.78105885
+              },
+              {
+                "delta": 286.4918001,
+                "country": "SA",
+                "current": 10180.81084725,
+                "category": "Fashion",
+                "previous": 9894.31904715
+              },
+              {
+                "delta": -348.1068558,
+                "country": "SA",
+                "current": 7184.44042005,
+                "category": "Home & Living",
+                "previous": 7532.54727585
+              },
+              {
+                "delta": -495.83612325,
+                "country": "SA",
+                "current": 6848.16416115,
+                "category": "Outdoors",
+                "previous": 7344.0002844
+              },
+              {
+                "delta": -2754.85697325,
+                "country": "SA",
+                "current": 10372.6332867,
+                "category": "Wellness",
+                "previous": 13127.49025995
+              }
+            ],
+            "current_window": [
+              "2025-10-03",
+              "2025-12-31"
+            ],
+            "previous_window": [
+              "2025-07-05",
+              "2025-10-02"
+            ]
+          },
+          "forecast": {
+            "kind": "forecast",
+            "checks": {
+              "baseline_compared": true,
+              "finite_predictions": true,
+              "chronological_validation": true
+            },
+            "history": [
+              {
+                "date": "2025-10-03",
+                "revenue": 179.4371
+              },
+              {
+                "date": "2025-10-04",
+                "revenue": 1042.49956842
+              },
+              {
+                "date": "2025-10-05",
+                "revenue": 1003.0217636
+              },
+              {
+                "date": "2025-10-06",
+                "revenue": 881.05635905
+              },
+              {
+                "date": "2025-10-07",
+                "revenue": 1116.94314075
+              },
+              {
+                "date": "2025-10-08",
+                "revenue": 861.5586009
+              },
+              {
+                "date": "2025-10-09",
+                "revenue": 638.51281267
+              },
+              {
+                "date": "2025-10-10",
+                "revenue": 542.3728644
+              },
+              {
+                "date": "2025-10-11",
+                "revenue": 482.19380305
+              },
+              {
+                "date": "2025-10-12",
+                "revenue": 0.0
+              },
+              {
+                "date": "2025-10-13",
+                "revenue": 1198.40525629
+              },
+              {
+                "date": "2025-10-14",
+                "revenue": 2054.52839155
+              },
+              {
+                "date": "2025-10-15",
+                "revenue": 928.47071598
+              },
+              {
+                "date": "2025-10-16",
+                "revenue": 796.0058646
+              },
+              {
+                "date": "2025-10-17",
+                "revenue": 3113.57521887
+              },
+              {
+                "date": "2025-10-18",
+                "revenue": 1182.80765005
+              },
+              {
+                "date": "2025-10-19",
+                "revenue": 642.1734835
+              },
+              {
+                "date": "2025-10-20",
+                "revenue": 1309.83525698
+              },
+              {
+                "date": "2025-10-21",
+                "revenue": 1297.4987651
+              },
+              {
+                "date": "2025-10-22",
+                "revenue": 1425.81509598
+              },
+              {
+                "date": "2025-10-23",
+                "revenue": 1253.58021509
+              },
+              {
+                "date": "2025-10-24",
+                "revenue": 1771.43607839
+              },
+              {
+                "date": "2025-10-25",
+                "revenue": -422.88059705
+              },
+              {
+                "date": "2025-10-26",
+                "revenue": 191.35456648
+              },
+              {
+                "date": "2025-10-27",
+                "revenue": 883.91471624
+              },
+              {
+                "date": "2025-10-28",
+                "revenue": 773.74764453
+              },
+              {
+                "date": "2025-10-29",
+                "revenue": 182.48695698
+              },
+              {
+                "date": "2025-10-30",
+                "revenue": -47.4683331
+              },
+              {
+                "date": "2025-10-31",
+                "revenue": 1683.40275638
+              },
+              {
+                "date": "2025-11-01",
+                "revenue": 1234.05463671
+              },
+              {
+                "date": "2025-11-02",
+                "revenue": 566.7071894
+              },
+              {
+                "date": "2025-11-03",
+                "revenue": 1048.5181167
+              },
+              {
+                "date": "2025-11-04",
+                "revenue": 0.0
+              },
+              {
+                "date": "2025-11-05",
+                "revenue": 1854.16026653
+              },
+              {
+                "date": "2025-11-06",
+                "revenue": 526.71876417
+              },
+              {
+                "date": "2025-11-07",
+                "revenue": 2010.50285025
+              },
+              {
+                "date": "2025-11-08",
+                "revenue": 1588.64723579
+              },
+              {
+                "date": "2025-11-09",
+                "revenue": 387.135
+              },
+              {
+                "date": "2025-11-10",
+                "revenue": -43.81546108
+              },
+              {
+                "date": "2025-11-11",
+                "revenue": 1021.49463734
+              },
+              {
+                "date": "2025-11-12",
+                "revenue": -50.09597192
+              },
+              {
+                "date": "2025-11-13",
+                "revenue": 3092.39902798
+              },
+              {
+                "date": "2025-11-14",
+                "revenue": 52.93461262
+              },
+              {
+                "date": "2025-11-15",
+                "revenue": 1687.25409852
+              },
+              {
+                "date": "2025-11-16",
+                "revenue": 1213.7210837
+              },
+              {
+                "date": "2025-11-17",
+                "revenue": 236.4861702
+              },
+              {
+                "date": "2025-11-18",
+                "revenue": 1283.50882785
+              },
+              {
+                "date": "2025-11-19",
+                "revenue": 655.2976301
+              },
+              {
+                "date": "2025-11-20",
+                "revenue": 2196.56492029
+              },
+              {
+                "date": "2025-11-21",
+                "revenue": 858.54370854
+              },
+              {
+                "date": "2025-11-22",
+                "revenue": 1006.3016667
+              },
+              {
+                "date": "2025-11-23",
+                "revenue": 959.3117036
+              },
+              {
+                "date": "2025-11-24",
+                "revenue": 1427.51244203
+              },
+              {
+                "date": "2025-11-25",
+                "revenue": 707.66337885
+              },
+              {
+                "date": "2025-11-26",
+                "revenue": 1339.47080725
+              },
+              {
+                "date": "2025-11-27",
+                "revenue": 439.31363595
+              },
+              {
+                "date": "2025-11-28",
+                "revenue": 988.18364529
+              },
+              {
+                "date": "2025-11-29",
+                "revenue": -143.92815955
+              },
+              {
+                "date": "2025-11-30",
+                "revenue": 112.9326
+              },
+              {
+                "date": "2025-12-01",
+                "revenue": 1348.87738395
+              },
+              {
+                "date": "2025-12-02",
+                "revenue": 1648.97293053
+              },
+              {
+                "date": "2025-12-03",
+                "revenue": 704.6833073
+              },
+              {
+                "date": "2025-12-04",
+                "revenue": 1396.64399185
+              },
+              {
+                "date": "2025-12-05",
+                "revenue": 2536.39528035
+              },
+              {
+                "date": "2025-12-06",
+                "revenue": 1463.9468724
+              },
+              {
+                "date": "2025-12-07",
+                "revenue": 154.42820185
+              },
+              {
+                "date": "2025-12-08",
+                "revenue": 248.11742848
+              },
+              {
+                "date": "2025-12-09",
+                "revenue": 590.65866612
+              },
+              {
+                "date": "2025-12-10",
+                "revenue": 902.9870493
+              },
+              {
+                "date": "2025-12-11",
+                "revenue": 0.0
+              },
+              {
+                "date": "2025-12-12",
+                "revenue": 1473.63867525
+              },
+              {
+                "date": "2025-12-13",
+                "revenue": 2349.5805686
+              },
+              {
+                "date": "2025-12-14",
+                "revenue": 990.2817204
+              },
+              {
+                "date": "2025-12-15",
+                "revenue": 313.0297854
+              },
+              {
+                "date": "2025-12-16",
+                "revenue": -133.31377005
+              },
+              {
+                "date": "2025-12-17",
+                "revenue": 2240.08584965
+              },
+              {
+                "date": "2025-12-18",
+                "revenue": 2360.8969218
+              },
+              {
+                "date": "2025-12-19",
+                "revenue": 757.2995542
+              },
+              {
+                "date": "2025-12-20",
+                "revenue": 2106.13363555
+              },
+              {
+                "date": "2025-12-21",
+                "revenue": 1449.80692435
+              },
+              {
+                "date": "2025-12-22",
+                "revenue": 1336.67979642
+              },
+              {
+                "date": "2025-12-23",
+                "revenue": 701.62415126
+              },
+              {
+                "date": "2025-12-24",
+                "revenue": 655.94847505
+              },
+              {
+                "date": "2025-12-25",
+                "revenue": 749.23226132
+              },
+              {
+                "date": "2025-12-26",
+                "revenue": -863.48369282
+              },
+              {
+                "date": "2025-12-27",
+                "revenue": 2172.1958026
+              },
+              {
+                "date": "2025-12-28",
+                "revenue": 25.36405645
+              },
+              {
+                "date": "2025-12-29",
+                "revenue": 2013.97338015
+              },
+              {
+                "date": "2025-12-30",
+                "revenue": 700.44628823
+              },
+              {
+                "date": "2025-12-31",
+                "revenue": 826.68074975
+              }
+            ],
+            "horizon": 30,
+            "lineage": [
+              {
+                "query": "SELECT date,sum(net_sales_aed) AS revenue FROM business.daily_sales\n        WHERE dataset_version=%(dataset_version)s AND (%(country)s::text IS NULL OR country_code=%(country)s)\n        GROUP BY date ORDER BY date",
+                "row_count": 1438,
+                "parameters": {
+                  "country": "None",
+                  "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7"
+                },
+                "query_hash": "e6595a17bb55040bc3870d6cef77768554111677a7732829e4e2fdaa8a9482d3"
+              }
+            ],
+            "artifact": {
+              "checksum": "f784f1c1a4ee5c440147a5a090ac04ddda5fc92c6a647d6b00b6740830b987e5",
+              "artifact_id": "b487b543-eb2f-4e8c-ab9c-c8ef985cfb87"
+            },
+            "currency": "AED",
+            "forecast": [
+              {
+                "date": "2026-01-01",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-02",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-03",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-04",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-05",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-06",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-07",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-08",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-09",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-10",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-11",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-12",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-13",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-14",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-15",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-16",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-17",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-18",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-19",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-20",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-21",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-22",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-23",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-24",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-25",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-26",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-27",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-28",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-29",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              },
+              {
+                "date": "2026-01-30",
+                "lower80": -20.590158526000096,
+                "lower95": -441.33086929700005,
+                "upper80": 2266.712858204001,
+                "upper95": 2885.3852727344984,
+                "prediction": 826.68074975
+              }
+            ],
+            "tracking": {
+              "run_id": "9bfcf6427b6043a5b0a4f49904b0cddf",
+              "backend": "local_mlflow",
+              "experiment_id": "1"
+            },
+            "validation": {
+              "checks": {
+                "finite_numbers": true,
+                "source_lineage": true,
+                "baseline_compared": true,
+                "finite_predictions": true,
+                "chronological_validation": true
+              },
+              "decision": "PASS",
+              "judge_type": "deterministic",
+              "llm_judge_executed": false
+            },
+            "limitations": [
+              "Synthetic data; predictive intervals use pooled earlier backtest residuals and may miss regime shifts.",
+              "Negative net-sales forecasts/intervals are retained because refunds can exceed daily sales.",
+              "Training is bounded local CPU work, not a verified Render Free workload."
+            ],
+            "test_period": [
+              "2025-12-02",
+              "2025-12-31"
+            ],
+            "test_metrics": {
+              "mae": 754.8290369373335,
+              "mase": 0.7412728865073877,
+              "rmse": 895.3246280671192,
+              "wape": 0.66865047143069,
+              "coverage80": 0.7666666666666667,
+              "coverage95": 0.8666666666666667
+            },
+            "selected_model": "naive",
+            "validation_mae": {
+              "naive": 677.928460169,
+              "random_forest": 717.3791098211276,
+              "seasonal_naive": 1093.4977559526665,
+              "exponential_smoothing": 739.826350820474
+            },
+            "validation_folds": 3,
+            "candidate_failures": {}
+          },
+          "research": {
+            "kind": "research",
+            "checks": {
+              "citations_present": true,
+              "canonical_checksums_match": true
+            },
+            "lineage": [
+              {
+                "source": "knowledge.documents + knowledge.chunks",
+                "chunk_ids": [
+                  "6fdcf5b4-e625-5ae3-9a78-688fd4d4b551",
+                  "58de7e38-acae-5472-8edd-015783c3971c",
+                  "ddf02780-1221-56d9-b7e9-29872eec261a",
+                  "aea7669b-fade-5960-bc7c-9ec1d0945f5d"
+                ],
+                "namespace": "aegis-knowledge-7b882309a1f42c2c"
+              }
+            ],
+            "artifact": {
+              "checksum": "fdf01b9fccf46f588a49d741526a056868cb29ae777b2ad298ea635d7c168f97",
+              "artifact_id": "e5da58ab-add0-4ea6-bccd-6a3c782b2d57"
+            },
+            "findings": [
+              "NovaMart customer inactivity and retention guide\nRandom Forest. Report measured held-out discrimination and calibration, including weak results. Inactivity probability multiplied by historical AED monetary value is a prioritization heuristic. It is not expected incremental profit, customer lifetime value, or measured retention uplift. A high-risk customer might not respond to any proposed intervention.\n\nSHAP and feature importance describe model associations. They do not prove causes of inactivity. Use randomized or appropriately designed causal evaluation before claiming a retention action works. All customer identities and contact details are synthetic and cannot be used for real outreach.",
+              "NovaMart revenue metric contract\n# NovaMart revenue metric contract\n\nThis is fictional NovaMart business knowledge for the synthetic AegisAI demonstration. It is a definition, not evidence that any particular event caused a change.\n\nNet merchandise revenue is the sum of completed order-item quantity times native-currency unit price, less the line discount, converted to AED using the synthetic FX rate on the completion date. Tax and shipping are excluded. Cancelled and pending purchases do not contribute completed sales. Successful refunds reduce revenue on the refund date using that date's synthetic FX rate. Returns requested but not refunded do not yet reduce the ledger. Revenue can be negative on a date with more refunds than sales.\n\nThe standard diagnostic compares the last 90 dataset days with the preceding 90 days. Country and category contributions must sum exactly to the total AED change. The supported countries ",
+              "NovaMart customer inactivity and retention guide\n# NovaMart customer inactivity and retention guide\n\nThis fictional analytical guide defines customer inactivity for the synthetic retailer. The initial target is no completed purchase in the following 90 days. It is an inactivity proxy, not a statement that the customer has permanently left. The proposed observation window is 180 days. Labels must mature for the full following 90 days before training or evaluation.\n\nRFM features summarize recency, completed purchase frequency and historical monetary value. Features must use events available at the observation cutoff. Refunds and support or session events must obey their own timestamps. Temporal cohorts require purging to keep outcome windows from leaking across training and evaluation periods. Customer-disjoint validation remains a separate outstanding check.\n\nImplemented candidates include a prevalence baseline, Logistic Regression and ",
+              "NovaMart revenue metric contract\nare UAE (AE), Saudi Arabia (SA), and the United Kingdom (GB). A country filter must apply to both comparison windows. The dataset's latest date, rather than today's wall-clock date, anchors historical analysis.\n\nA contribution decomposition identifies where an accounting change occurred. It does not establish causation or prove that campaigns, stockouts or policy changes produced the change. Any recommendation must distinguish measured associations from tested causal effects. The synthetic FX rates are analytical fixtures, not historical market exchange-rate observations."
+            ],
+            "citations": [
+              {
+                "text": "NovaMart customer inactivity and retention guide\nRandom Forest. Report measured held-out discrimination and calibration, including weak results. Inactivity probability multiplied by historical AED monetary value is a prioritization heuristic. It is not expected incremental profit, customer lifetime value, or measured retention uplift. A high-risk customer might not respond to any proposed intervention.\n\nSHAP and feature importance describe model associations. They do not prove causes of inactivity. Use randomized or appropriately designed causal evaluation before claiming a retention action works. All customer identities and contact details are synthetic and cannot be used for real outreach.",
+                "title": "NovaMart customer inactivity and retention guide",
+                "version": 1,
+                "checksum": "7b985b357e018a4eef0e81ef3f5cf557970ef36caf22cad9325a280a985f9174",
+                "chunk_id": "6fdcf5b4-e625-5ae3-9a78-688fd4d4b551",
+                "document_id": "d1c203e8-f46f-567f-bfc3-f13553a1de03",
+                "rerank_score": -3.157729387283325
+              },
+              {
+                "text": "NovaMart revenue metric contract\n# NovaMart revenue metric contract\n\nThis is fictional NovaMart business knowledge for the synthetic AegisAI demonstration. It is a definition, not evidence that any particular event caused a change.\n\nNet merchandise revenue is the sum of completed order-item quantity times native-currency unit price, less the line discount, converted to AED using the synthetic FX rate on the completion date. Tax and shipping are excluded. Cancelled and pending purchases do not contribute completed sales. Successful refunds reduce revenue on the refund date using that date's synthetic FX rate. Returns requested but not refunded do not yet reduce the ledger. Revenue can be negative on a date with more refunds than sales.\n\nThe standard diagnostic compares the last 90 dataset days with the preceding 90 days. Country and category contributions must sum exactly to the total AED change. The supported countries ",
+                "title": "NovaMart revenue metric contract",
+                "version": 1,
+                "checksum": "a2a447333890753fa20aba99fc63d9e5ad6c917f15cf6f7d62d692f320456155",
+                "chunk_id": "58de7e38-acae-5472-8edd-015783c3971c",
+                "document_id": "54d7dd1b-4e0d-552e-ba15-b408324ae947",
+                "rerank_score": -3.2470405101776123
+              },
+              {
+                "text": "NovaMart customer inactivity and retention guide\n# NovaMart customer inactivity and retention guide\n\nThis fictional analytical guide defines customer inactivity for the synthetic retailer. The initial target is no completed purchase in the following 90 days. It is an inactivity proxy, not a statement that the customer has permanently left. The proposed observation window is 180 days. Labels must mature for the full following 90 days before training or evaluation.\n\nRFM features summarize recency, completed purchase frequency and historical monetary value. Features must use events available at the observation cutoff. Refunds and support or session events must obey their own timestamps. Temporal cohorts require purging to keep outcome windows from leaking across training and evaluation periods. Customer-disjoint validation remains a separate outstanding check.\n\nImplemented candidates include a prevalence baseline, Logistic Regression and ",
+                "title": "NovaMart customer inactivity and retention guide",
+                "version": 1,
+                "checksum": "1b89a571c988e44e46a7592f7be41bfd40cd417e933210640d5436e1d4ea2033",
+                "chunk_id": "ddf02780-1221-56d9-b7e9-29872eec261a",
+                "document_id": "d1c203e8-f46f-567f-bfc3-f13553a1de03",
+                "rerank_score": -3.395261526107788
+              },
+              {
+                "text": "NovaMart revenue metric contract\nare UAE (AE), Saudi Arabia (SA), and the United Kingdom (GB). A country filter must apply to both comparison windows. The dataset's latest date, rather than today's wall-clock date, anchors historical analysis.\n\nA contribution decomposition identifies where an accounting change occurred. It does not establish causation or prove that campaigns, stockouts or policy changes produced the change. Any recommendation must distinguish measured associations from tested causal effects. The synthetic FX rates are analytical fixtures, not historical market exchange-rate observations.",
+                "title": "NovaMart revenue metric contract",
+                "version": 1,
+                "checksum": "2d244774248b0b47cced8e5e9a2e5b074d6c47ded0c54c2adcc803e13591d82a",
+                "chunk_id": "aea7669b-fade-5960-bc7c-9ec1d0945f5d",
+                "document_id": "54d7dd1b-4e0d-552e-ba15-b408324ae947",
+                "rerank_score": -3.509287118911743
+              }
+            ],
+            "namespace": "aegis-knowledge-7b882309a1f42c2c",
+            "retrieval": "dense_bm25_rrf_nvidia_rerank",
+            "validation": {
+              "checks": {
+                "finite_numbers": true,
+                "source_lineage": true,
+                "citations_present": true,
+                "canonical_checksums_match": true
+              },
+              "decision": "PASS",
+              "judge_type": "deterministic",
+              "llm_judge_executed": false
+            },
+            "limitations": [
+              "Fictional internal documents; retrieval relevance is not proof of causal effects.",
+              "BM25 uses deterministic hashed lexical tokens and server-side IDF; no fuzzy matching is claimed."
+            ]
+          },
+          "customers": {
+            "kind": "customers",
+            "shap": {
+              "scope": "Uncalibrated base-model score; associations, not causal effects",
+              "status": "executed",
+              "sample_size": 64,
+              "mean_absolute_shap": {
+                "recency": 0.022037566958270076,
+                "monetary": 0.19437398977650555,
+                "frequency": 0.011330071564345592,
+                "complaints": 0.057271635601159616,
+                "late_deliveries": 0.061282906223674556
+              }
+            },
+            "checks": {
+              "matured_labels": true,
+              "baseline_compared": true,
+              "purged_temporal_split": true
+            },
+            "cutoffs": [
+              "2025-01-05",
+              "2025-05-05",
+              "2025-09-02"
+            ],
+            "lineage": [
+              {
+                "cutoff": "2025-01-05",
+                "queries": [
+                  {
+                    "query": "SELECT c.customer_id,c.country_code,\n      EXTRACT(DAY FROM (%(cutoff)s::timestamp-max(o.completed_at))) AS recency,\n      count(DISTINCT o.order_id) AS frequency,\n      coalesce(sum(i.amount*fx.aed_per_unit),0) AS monetary\n      FROM business.customers c JOIN business.orders o USING(dataset_version,customer_id)\n      JOIN (SELECT dataset_version,order_id,sum(quantity*unit_price-discount_amount) AS amount\n            FROM business.order_items GROUP BY dataset_version,order_id) i USING(dataset_version,order_id)\n      JOIN business.fx_rates fx ON fx.dataset_version=o.dataset_version AND fx.date=o.completed_at::date\n        AND fx.currency_code=o.currency_code\n      WHERE c.dataset_version=%(dataset_version)s AND o.status='completed'\n        AND o.completed_at>=%(start)s AND o.completed_at<%(cutoff)s\n        AND (%(country)s::text IS NULL OR c.country_code=%(country)s)\n      GROUP BY c.customer_id,c.country_code",
+                    "row_count": 474,
+                    "parameters": {
+                      "start": "2024-07-09",
+                      "cutoff": "2025-01-05",
+                      "country": "None",
+                      "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7"
+                    },
+                    "query_hash": "beb7e0d43b4ea86976fb52ee86adb18e9890ff1f22486ef0d7c66a0c8791885f"
+                  },
+                  {
+                    "query": "SELECT customer_id,count(*) AS n FROM business.support_tickets\n        WHERE dataset_version=%(dataset_version)s AND opened_at>=%(start)s AND opened_at<%(cutoff)s GROUP BY customer_id",
+                    "row_count": 280,
+                    "parameters": {
+                      "start": "2024-07-09",
+                      "cutoff": "2025-01-05",
+                      "country": "None",
+                      "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7"
+                    },
+                    "query_hash": "999f25962941de752a7fd0f09f092413ff3c0f8ec74826582b88360077b2cb2b"
+                  },
+                  {
+                    "query": "SELECT o.customer_id,count(*) AS n FROM business.shipments s\n        JOIN business.orders o USING(dataset_version,order_id) WHERE o.dataset_version=%(dataset_version)s\n        AND s.delivered_at>=%(start)s AND s.delivered_at<%(cutoff)s AND s.delivered_at>s.promised_at GROUP BY o.customer_id",
+                    "row_count": 404,
+                    "parameters": {
+                      "start": "2024-07-09",
+                      "cutoff": "2025-01-05",
+                      "country": "None",
+                      "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7"
+                    },
+                    "query_hash": "7f7952e609f17db5914170f1edc45608f33d3d13c4343e67ae4ed7b15b55aabd"
+                  }
+                ],
+                "label_days": 90,
+                "observation_days": 180
+              },
+              {
+                "cutoff": "2025-05-05",
+                "queries": [
+                  {
+                    "query": "SELECT c.customer_id,c.country_code,\n      EXTRACT(DAY FROM (%(cutoff)s::timestamp-max(o.completed_at))) AS recency,\n      count(DISTINCT o.order_id) AS frequency,\n      coalesce(sum(i.amount*fx.aed_per_unit),0) AS monetary\n      FROM business.customers c JOIN business.orders o USING(dataset_version,customer_id)\n      JOIN (SELECT dataset_version,order_id,sum(quantity*unit_price-discount_amount) AS amount\n            FROM business.order_items GROUP BY dataset_version,order_id) i USING(dataset_version,order_id)\n      JOIN business.fx_rates fx ON fx.dataset_version=o.dataset_version AND fx.date=o.completed_at::date\n        AND fx.currency_code=o.currency_code\n      WHERE c.dataset_version=%(dataset_version)s AND o.status='completed'\n        AND o.completed_at>=%(start)s AND o.completed_at<%(cutoff)s\n        AND (%(country)s::text IS NULL OR c.country_code=%(country)s)\n      GROUP BY c.customer_id,c.country_code",
+                    "row_count": 465,
+                    "parameters": {
+                      "start": "2024-11-06",
+                      "cutoff": "2025-05-05",
+                      "country": "None",
+                      "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7"
+                    },
+                    "query_hash": "beb7e0d43b4ea86976fb52ee86adb18e9890ff1f22486ef0d7c66a0c8791885f"
+                  },
+                  {
+                    "query": "SELECT customer_id,count(*) AS n FROM business.support_tickets\n        WHERE dataset_version=%(dataset_version)s AND opened_at>=%(start)s AND opened_at<%(cutoff)s GROUP BY customer_id",
+                    "row_count": 256,
+                    "parameters": {
+                      "start": "2024-11-06",
+                      "cutoff": "2025-05-05",
+                      "country": "None",
+                      "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7"
+                    },
+                    "query_hash": "999f25962941de752a7fd0f09f092413ff3c0f8ec74826582b88360077b2cb2b"
+                  },
+                  {
+                    "query": "SELECT o.customer_id,count(*) AS n FROM business.shipments s\n        JOIN business.orders o USING(dataset_version,order_id) WHERE o.dataset_version=%(dataset_version)s\n        AND s.delivered_at>=%(start)s AND s.delivered_at<%(cutoff)s AND s.delivered_at>s.promised_at GROUP BY o.customer_id",
+                    "row_count": 409,
+                    "parameters": {
+                      "start": "2024-11-06",
+                      "cutoff": "2025-05-05",
+                      "country": "None",
+                      "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7"
+                    },
+                    "query_hash": "7f7952e609f17db5914170f1edc45608f33d3d13c4343e67ae4ed7b15b55aabd"
+                  }
+                ],
+                "label_days": 90,
+                "observation_days": 180
+              },
+              {
+                "cutoff": "2025-09-02",
+                "queries": [
+                  {
+                    "query": "SELECT c.customer_id,c.country_code,\n      EXTRACT(DAY FROM (%(cutoff)s::timestamp-max(o.completed_at))) AS recency,\n      count(DISTINCT o.order_id) AS frequency,\n      coalesce(sum(i.amount*fx.aed_per_unit),0) AS monetary\n      FROM business.customers c JOIN business.orders o USING(dataset_version,customer_id)\n      JOIN (SELECT dataset_version,order_id,sum(quantity*unit_price-discount_amount) AS amount\n            FROM business.order_items GROUP BY dataset_version,order_id) i USING(dataset_version,order_id)\n      JOIN business.fx_rates fx ON fx.dataset_version=o.dataset_version AND fx.date=o.completed_at::date\n        AND fx.currency_code=o.currency_code\n      WHERE c.dataset_version=%(dataset_version)s AND o.status='completed'\n        AND o.completed_at>=%(start)s AND o.completed_at<%(cutoff)s\n        AND (%(country)s::text IS NULL OR c.country_code=%(country)s)\n      GROUP BY c.customer_id,c.country_code",
+                    "row_count": 397,
+                    "parameters": {
+                      "start": "2025-03-06",
+                      "cutoff": "2025-09-02",
+                      "country": "None",
+                      "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7"
+                    },
+                    "query_hash": "beb7e0d43b4ea86976fb52ee86adb18e9890ff1f22486ef0d7c66a0c8791885f"
+                  },
+                  {
+                    "query": "SELECT customer_id,count(*) AS n FROM business.support_tickets\n        WHERE dataset_version=%(dataset_version)s AND opened_at>=%(start)s AND opened_at<%(cutoff)s GROUP BY customer_id",
+                    "row_count": 220,
+                    "parameters": {
+                      "start": "2025-03-06",
+                      "cutoff": "2025-09-02",
+                      "country": "None",
+                      "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7"
+                    },
+                    "query_hash": "999f25962941de752a7fd0f09f092413ff3c0f8ec74826582b88360077b2cb2b"
+                  },
+                  {
+                    "query": "SELECT o.customer_id,count(*) AS n FROM business.shipments s\n        JOIN business.orders o USING(dataset_version,order_id) WHERE o.dataset_version=%(dataset_version)s\n        AND s.delivered_at>=%(start)s AND s.delivered_at<%(cutoff)s AND s.delivered_at>s.promised_at GROUP BY o.customer_id",
+                    "row_count": 339,
+                    "parameters": {
+                      "start": "2025-03-06",
+                      "cutoff": "2025-09-02",
+                      "country": "None",
+                      "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7"
+                    },
+                    "query_hash": "7f7952e609f17db5914170f1edc45608f33d3d13c4343e67ae4ed7b15b55aabd"
+                  }
+                ],
+                "label_days": 90,
+                "observation_days": 180
+              },
+              {
+                "cutoff": "2026-01-01",
+                "queries": [
+                  {
+                    "query": "SELECT c.customer_id,c.country_code,\n      EXTRACT(DAY FROM (%(cutoff)s::timestamp-max(o.completed_at))) AS recency,\n      count(DISTINCT o.order_id) AS frequency,\n      coalesce(sum(i.amount*fx.aed_per_unit),0) AS monetary\n      FROM business.customers c JOIN business.orders o USING(dataset_version,customer_id)\n      JOIN (SELECT dataset_version,order_id,sum(quantity*unit_price-discount_amount) AS amount\n            FROM business.order_items GROUP BY dataset_version,order_id) i USING(dataset_version,order_id)\n      JOIN business.fx_rates fx ON fx.dataset_version=o.dataset_version AND fx.date=o.completed_at::date\n        AND fx.currency_code=o.currency_code\n      WHERE c.dataset_version=%(dataset_version)s AND o.status='completed'\n        AND o.completed_at>=%(start)s AND o.completed_at<%(cutoff)s\n        AND (%(country)s::text IS NULL OR c.country_code=%(country)s)\n      GROUP BY c.customer_id,c.country_code",
+                    "row_count": 400,
+                    "parameters": {
+                      "start": "2025-07-05",
+                      "cutoff": "2026-01-01",
+                      "country": "None",
+                      "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7"
+                    },
+                    "query_hash": "beb7e0d43b4ea86976fb52ee86adb18e9890ff1f22486ef0d7c66a0c8791885f"
+                  },
+                  {
+                    "query": "SELECT customer_id,count(*) AS n FROM business.support_tickets\n        WHERE dataset_version=%(dataset_version)s AND opened_at>=%(start)s AND opened_at<%(cutoff)s GROUP BY customer_id",
+                    "row_count": 208,
+                    "parameters": {
+                      "start": "2025-07-05",
+                      "cutoff": "2026-01-01",
+                      "country": "None",
+                      "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7"
+                    },
+                    "query_hash": "999f25962941de752a7fd0f09f092413ff3c0f8ec74826582b88360077b2cb2b"
+                  },
+                  {
+                    "query": "SELECT o.customer_id,count(*) AS n FROM business.shipments s\n        JOIN business.orders o USING(dataset_version,order_id) WHERE o.dataset_version=%(dataset_version)s\n        AND s.delivered_at>=%(start)s AND s.delivered_at<%(cutoff)s AND s.delivered_at>s.promised_at GROUP BY o.customer_id",
+                    "row_count": 341,
+                    "parameters": {
+                      "start": "2025-07-05",
+                      "cutoff": "2026-01-01",
+                      "country": "None",
+                      "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7"
+                    },
+                    "query_hash": "7f7952e609f17db5914170f1edc45608f33d3d13c4343e67ae4ed7b15b55aabd"
+                  }
+                ],
+                "label_days": 90,
+                "observation_days": 180
+              }
+            ],
+            "artifact": {
+              "checksum": "7ea6c1ded058bdcbb032d7a0acb199d53e3b6662ae4862d34b3001f925fe86e4",
+              "artifact_id": "4f986a2b-0029-465b-8353-0711e7e0b028"
+            },
+            "tracking": {
+              "run_id": "a75a0eae43d94d7eabac4eb432d03b01",
+              "backend": "local_mlflow",
+              "experiment_id": "1"
+            },
+            "purge_days": 90,
+            "validation": {
+              "checks": {
+                "finite_numbers": true,
+                "matured_labels": true,
+                "source_lineage": true,
+                "baseline_compared": true,
+                "purged_temporal_split": true
+              },
+              "decision": "PASS",
+              "judge_type": "deterministic",
+              "llm_judge_executed": false
+            },
+            "limitations": [
+              "Inactivity means no completed purchase over 90 days; this is not subscription churn.",
+              "Priority is calibrated risk times historical AED-normalized purchase value; it is a heuristic.",
+              "A customer-disjoint holdout is not implemented yet; temporal test cohorts can contain previously observed customers.",
+              "Explanations are associations; no retention-treatment uplift has been measured."
+            ],
+            "test_metrics": {
+              "f1": 0.7859327217125383,
+              "brier": 0.2325601663667549,
+              "pr_auc": 0.6717104361648383,
+              "recall": 1.0,
+              "roc_auc": 0.5285714285714286,
+              "precision": 0.6473551637279596,
+              "threshold": 0.5,
+              "prevalence": 0.6473551637279596,
+              "test_customers": 397
+            },
+            "top_customers": [
+              {
+                "recency": 7.0,
+                "monetary": 2719.5344,
+                "priority": 1791.9795199910568,
+                "frequency": 3.0,
+                "complaints": 0.0,
+                "customer_id": "42380a75-8e0f-5ce7-bb72-1797b06671f1",
+                "country_code": "AE",
+                "late_deliveries": 1.0,
+                "inactivity_probability": 0.6589287931018842
+              },
+              {
+                "recency": 48.0,
+                "monetary": 2374.5888,
+                "priority": 1561.591588137651,
+                "frequency": 3.0,
+                "complaints": 1.0,
+                "customer_id": "e23efae1-72b4-5c22-bf4e-21c32f54d92d",
+                "country_code": "AE",
+                "late_deliveries": 3.0,
+                "inactivity_probability": 0.657626106944348
+              },
+              {
+                "recency": 14.0,
+                "monetary": 2006.46549255,
+                "priority": 1327.328799422755,
+                "frequency": 4.0,
+                "complaints": 2.0,
+                "customer_id": "4fb8d08e-54ac-5ac8-b8e2-194f9bb018e0",
+                "country_code": "SA",
+                "late_deliveries": 4.0,
+                "inactivity_probability": 0.661525854469525
+              },
+              {
+                "recency": 26.0,
+                "monetary": 2026.4043,
+                "priority": 1327.2748804532146,
+                "frequency": 4.0,
+                "complaints": 4.0,
+                "customer_id": "44910184-d9f9-5ce1-8604-de77ef9ab940",
+                "country_code": "AE",
+                "late_deliveries": 4.0,
+                "inactivity_probability": 0.6549901618611915
+              },
+              {
+                "recency": 2.0,
+                "monetary": 1992.14716155,
+                "priority": 1321.4344775811776,
+                "frequency": 6.0,
+                "complaints": 2.0,
+                "customer_id": "2d60769b-bb95-5821-b9eb-875159aa6f4e",
+                "country_code": "SA",
+                "late_deliveries": 4.0,
+                "inactivity_probability": 0.6633217179362537
+              },
+              {
+                "recency": 2.0,
+                "monetary": 1875.8561,
+                "priority": 1264.6349813888796,
+                "frequency": 3.0,
+                "complaints": 1.0,
+                "customer_id": "7e7719d5-5caa-5cf1-88c4-45502ac95694",
+                "country_code": "AE",
+                "late_deliveries": 2.0,
+                "inactivity_probability": 0.6741641757003001
+              },
+              {
+                "recency": 55.0,
+                "monetary": 1815.16691786,
+                "priority": 1209.2796258268074,
+                "frequency": 5.0,
+                "complaints": 2.0,
+                "customer_id": "af9ad42b-1f19-544a-b7c3-c9e8e6fd28d3",
+                "country_code": "GB",
+                "late_deliveries": 4.0,
+                "inactivity_probability": 0.6662084979228762
+              },
+              {
+                "recency": 38.0,
+                "monetary": 1741.8021438,
+                "priority": 1161.673571580574,
+                "frequency": 3.0,
+                "complaints": 3.0,
+                "customer_id": "f3590356-fd75-5a33-9cc8-216c0e0efe68",
+                "country_code": "SA",
+                "late_deliveries": 3.0,
+                "inactivity_probability": 0.6669377321158938
+              },
+              {
+                "recency": 46.0,
+                "monetary": 1746.9763,
+                "priority": 1161.4624308038453,
+                "frequency": 5.0,
+                "complaints": 3.0,
+                "customer_id": "d50dbbf6-370a-54c4-9db0-2d4f2430dc43",
+                "country_code": "AE",
+                "late_deliveries": 4.0,
+                "inactivity_probability": 0.664841549827462
+              },
+              {
+                "recency": 35.0,
+                "monetary": 1690.4106,
+                "priority": 1158.5168660612756,
+                "frequency": 2.0,
+                "complaints": 0.0,
+                "customer_id": "d35ad6f2-0ef4-5c2f-9d26-38502e739acc",
+                "country_code": "AE",
+                "late_deliveries": 1.0,
+                "inactivity_probability": 0.6853464277029945
+              }
+            ],
+            "selected_model": "logistic_regression",
+            "validation_pr_auc": {
+              "prevalence": 0.7139784946236559,
+              "random_forest": 0.7438504284403307,
+              "logistic_regression": 0.749507545434951
+            },
+            "eligible_customers": 400,
+            "feature_explanations": [
+              {
+                "method": "standardized_logistic_coefficient",
+                "feature": "recency",
+                "importance": -0.022633960178502933
+              },
+              {
+                "method": "standardized_logistic_coefficient",
+                "feature": "frequency",
+                "importance": 0.019211962584189175
+              },
+              {
+                "method": "standardized_logistic_coefficient",
+                "feature": "monetary",
+                "importance": -0.3460909810756935
+              },
+              {
+                "method": "standardized_logistic_coefficient",
+                "feature": "late_deliveries",
+                "importance": -0.09581319777215162
+              },
+              {
+                "method": "standardized_logistic_coefficient",
+                "feature": "complaints",
+                "importance": -0.0840380892634137
+              }
+            ]
+          }
+        },
+        "failures": {},
+        "limitations": [
+          "Real NVIDIA classification/planning, bounded generated revenue SQL, deterministic numerical tools, hybrid retrieval, reporting and semantic judging. Hard checks cannot be overridden by the model. OpenRouter is disabled; this is not a published architecture benchmark."
+        ],
+        "execution_type": "real_provider",
+        "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7",
+        "database_profile": "cloud"
+      },
+      "events": [
+        {
+          "sequence": 1,
+          "event_type": "planning_started",
+          "payload": {
+            "execution_type": "real_provider"
+          },
+          "emitted_at": "2026-12-02T11:43:16.818415+00:00"
+        },
+        {
+          "sequence": 2,
+          "event_type": "provider_role_started",
+          "payload": {
+            "role": "classifier",
+            "reasoning": "off"
+          },
+          "emitted_at": "2026-12-02T11:43:20.160303+00:00"
+        },
+        {
+          "sequence": 3,
+          "event_type": "provider_role_completed",
+          "payload": {
+            "role": "classifier",
+            "reasoning": "off",
+            "schema_validated": true
+          },
+          "emitted_at": "2026-12-02T11:43:26.799926+00:00"
+        },
+        {
+          "sequence": 4,
+          "event_type": "question_classified",
+          "payload": {
+            "supported": true,
+            "capabilities": [
+              "revenue",
+              "forecast",
+              "customers",
+              "research"
+            ]
+          },
+          "emitted_at": "2026-12-02T11:43:28.693982+00:00"
+        },
+        {
+          "sequence": 5,
+          "event_type": "provider_role_started",
+          "payload": {
+            "role": "planner",
+            "reasoning": "low"
+          },
+          "emitted_at": "2026-12-02T11:43:30.550523+00:00"
+        },
+        {
+          "sequence": 6,
+          "event_type": "provider_role_completed",
+          "payload": {
+            "role": "planner",
+            "reasoning": "low",
+            "schema_validated": true
+          },
+          "emitted_at": "2026-12-02T11:43:46.262884+00:00"
+        },
+        {
+          "sequence": 7,
+          "event_type": "run_started",
+          "payload": {
+            "plan": {
+              "tasks": [
+                {
+                  "task_id": "revenue",
+                  "mandatory": true,
+                  "acceptance": [
+                    "Diagnose recent net revenue change across all countries"
+                  ],
+                  "capability": "revenue",
+                  "dependencies": []
+                },
+                {
+                  "task_id": "forecast",
+                  "mandatory": true,
+                  "acceptance": [
+                    "Forecast revenue for the next 30 days"
+                  ],
+                  "capability": "forecast",
+                  "dependencies": []
+                },
+                {
+                  "task_id": "customers",
+                  "mandatory": true,
+                  "acceptance": [
+                    "Summarize customer scoring population and measured inactivity-model performance"
+                  ],
+                  "capability": "customers",
+                  "dependencies": []
+                },
+                {
+                  "task_id": "research",
+                  "mandatory": false,
+                  "acceptance": [
+                    "Explain internal revenue and inactivity definitions",
+                    "Distinguish predicted risks from observed inactive customers",
+                    "State limitations"
+                  ],
+                  "capability": "research",
+                  "dependencies": []
+                }
+              ],
+              "country": null,
+              "horizon": 30
+            },
+            "resume": false,
+            "execution_type": "real_provider"
+          },
+          "emitted_at": "2026-12-02T11:43:48.150994+00:00"
+        },
+        {
+          "sequence": 8,
+          "event_type": "task_started",
+          "payload": {
+            "attempt": 1,
+            "task_id": "revenue",
+            "capability": "revenue"
+          },
+          "emitted_at": "2026-12-02T11:43:56.122389+00:00"
+        },
+        {
+          "sequence": 9,
+          "event_type": "task_started",
+          "payload": {
+            "attempt": 1,
+            "task_id": "customers",
+            "capability": "customers"
+          },
+          "emitted_at": "2026-12-02T11:43:56.360451+00:00"
+        },
+        {
+          "sequence": 10,
+          "event_type": "task_started",
+          "payload": {
+            "attempt": 1,
+            "task_id": "forecast",
+            "capability": "forecast"
+          },
+          "emitted_at": "2026-12-02T11:43:56.390238+00:00"
+        },
+        {
+          "sequence": 11,
+          "event_type": "provider_role_started",
+          "payload": {
+            "role": "sql",
+            "reasoning": "low"
+          },
+          "emitted_at": "2026-12-02T11:43:59.466920+00:00"
+        },
+        {
+          "sequence": 12,
+          "event_type": "task_succeeded",
+          "payload": {
+            "attempt": 1,
+            "task_id": "forecast",
+            "artifact": {
+              "checksum": "f784f1c1a4ee5c440147a5a090ac04ddda5fc92c6a647d6b00b6740830b987e5",
+              "artifact_id": "b487b543-eb2f-4e8c-ab9c-c8ef985cfb87"
+            },
+            "validation": {
+              "checks": {
+                "finite_numbers": true,
+                "source_lineage": true,
+                "baseline_compared": true,
+                "finite_predictions": true,
+                "chronological_validation": true
+              },
+              "decision": "PASS",
+              "judge_type": "deterministic",
+              "llm_judge_executed": false
+            }
+          },
+          "emitted_at": "2026-12-02T11:44:11.151359+00:00"
+        },
+        {
+          "sequence": 13,
+          "event_type": "task_started",
+          "payload": {
+            "attempt": 1,
+            "task_id": "research",
+            "capability": "research"
+          },
+          "emitted_at": "2026-12-02T11:44:17.330848+00:00"
+        },
+        {
+          "sequence": 14,
+          "event_type": "provider_role_completed",
+          "payload": {
+            "role": "sql",
+            "reasoning": "low",
+            "schema_validated": true
+          },
+          "emitted_at": "2026-12-02T11:44:17.547645+00:00"
+        },
+        {
+          "sequence": 15,
+          "event_type": "task_succeeded",
+          "payload": {
+            "attempt": 1,
+            "task_id": "revenue",
+            "artifact": {
+              "checksum": "af52e7fde8b6761981bd0a1c555c8630f3feb052d5115cc1c2eb8cf9c82c91d5",
+              "artifact_id": "dc160fa9-26c8-4ce5-aec9-0179fd2a5290"
+            },
+            "validation": {
+              "checks": {
+                "finite_numbers": true,
+                "source_lineage": true,
+                "source_rows_present": true,
+                "decomposition_reconciles": true
+              },
+              "decision": "PASS",
+              "judge_type": "deterministic",
+              "llm_judge_executed": false
+            }
+          },
+          "emitted_at": "2026-12-02T11:44:29.497082+00:00"
+        },
+        {
+          "sequence": 16,
+          "event_type": "task_succeeded",
+          "payload": {
+            "attempt": 1,
+            "task_id": "research",
+            "artifact": {
+              "checksum": "fdf01b9fccf46f588a49d741526a056868cb29ae777b2ad298ea635d7c168f97",
+              "artifact_id": "e5da58ab-add0-4ea6-bccd-6a3c782b2d57"
+            },
+            "validation": {
+              "checks": {
+                "finite_numbers": true,
+                "source_lineage": true,
+                "citations_present": true,
+                "canonical_checksums_match": true
+              },
+              "decision": "PASS",
+              "judge_type": "deterministic",
+              "llm_judge_executed": false
+            }
+          },
+          "emitted_at": "2026-12-02T11:44:34.871460+00:00"
+        },
+        {
+          "sequence": 17,
+          "event_type": "task_succeeded",
+          "payload": {
+            "attempt": 1,
+            "task_id": "customers",
+            "artifact": {
+              "checksum": "7ea6c1ded058bdcbb032d7a0acb199d53e3b6662ae4862d34b3001f925fe86e4",
+              "artifact_id": "4f986a2b-0029-465b-8353-0711e7e0b028"
+            },
+            "validation": {
+              "checks": {
+                "finite_numbers": true,
+                "matured_labels": true,
+                "source_lineage": true,
+                "baseline_compared": true,
+                "purged_temporal_split": true
+              },
+              "decision": "PASS",
+              "judge_type": "deterministic",
+              "llm_judge_executed": false
+            }
+          },
+          "emitted_at": "2026-12-02T11:44:39.760639+00:00"
+        },
+        {
+          "sequence": 18,
+          "event_type": "provider_role_started",
+          "payload": {
+            "role": "reporting",
+            "reasoning": "off"
+          },
+          "emitted_at": "2026-12-02T11:44:45.996872+00:00"
+        },
+        {
+          "sequence": 19,
+          "event_type": "provider_role_completed",
+          "payload": {
+            "role": "reporting",
+            "reasoning": "off",
+            "schema_validated": true
+          },
+          "emitted_at": "2026-12-02T11:44:56.733776+00:00"
+        },
+        {
+          "sequence": 20,
+          "event_type": "provider_role_started",
+          "payload": {
+            "role": "judge",
+            "reasoning": "high"
+          },
+          "emitted_at": "2026-12-02T11:45:01.561178+00:00"
+        },
+        {
+          "sequence": 21,
+          "event_type": "provider_role_completed",
+          "payload": {
+            "role": "judge",
+            "reasoning": "high",
+            "schema_validated": true
+          },
+          "emitted_at": "2026-12-02T11:45:28.916077+00:00"
+        },
+        {
+          "sequence": 22,
+          "event_type": "semantic_judgment",
+          "payload": {
+            "decision": "PASS",
+            "question_addressed": true,
+            "report_claims_valid": true
+          },
+          "emitted_at": "2026-12-02T11:45:30.879828+00:00"
+        },
+        {
+          "sequence": 23,
+          "event_type": "run_finished",
+          "payload": {
+            "status": "completed",
+            "failed_tasks": {},
+            "accepted_tasks": [
+              "revenue",
+              "forecast",
+              "customers",
+              "research"
+            ]
+          },
+          "emitted_at": "2026-12-02T11:45:34.523163+00:00"
+        },
+        {
+          "sequence": 24,
+          "event_type": "report_content_reviewed",
+          "payload": {
+            "scope": "Fresh browser-submitted four-tool workflow; exact report checked against measured artifacts and canonical sources. Not a general semantic guarantee.",
+            "decision": "PASS",
+            "task_starts": {
+              "revenue": 1,
+              "forecast": 1,
+              "research": 1,
+              "customers": 1
+            },
+            "new_role_completions": {
+              "sql": 1,
+              "judge": 1,
+              "planner": 1,
+              "reporting": 1,
+              "classifier": 1
+            }
+          },
+          "emitted_at": "2026-12-02T19:35:05.354693+00:00"
+        }
+      ],
+      "is_example": true,
+      "recording_note": "Recorded real-provider execution on synthetic data. Viewing this example does not train models or call NVIDIA."
+    },
+    {
+      "run_id": "c843c39a-d651-46a7-80f3-413137976a05",
+      "title": "Selective retry and recovery",
+      "question": "Compare the latest and preceding UAE net revenue and show the accounting change.",
+      "status": "completed",
+      "execution_type": "real_provider",
+      "created_at": "2026-12-03T07:54:10.804031+00:00",
+      "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7",
+      "result": {
+        "plan": {
+          "tasks": [
+            {
+              "task_id": "revenue",
+              "mandatory": true,
+              "acceptance": [
+                "Retrieve UAE net revenue for the latest period",
+                "Retrieve UAE net revenue for the preceding period",
+                "Show the accounting change between latest and preceding UAE net revenue"
+              ],
+              "capability": "revenue",
+              "dependencies": []
+            }
+          ],
+          "country": "AE",
+          "horizon": 90
+        },
+        "judge": {
+          "decision": "PASS",
+          "explanation": "All report figures match the revenue task evidence: current AED 30409.0565, prior AED 43921.1164, delta -13512.0599, and -30.764381708658025% change reconcile exactly; AE country contribution -13512.0599 equals the UAE total delta. Currency is AED and windows are consistent with evidence. The claim explicitly disclaims causal effects and the limitations disclaim retention uplift, so no causal/retention-uplift claim is made. The original question (latest vs preceding UAE net revenue and the accounting change) is answered by the current revenue, percent change versus the prior window, and AE accounting delta.",
+          "checked_task_ids": [
+            "revenue"
+          ],
+          "question_addressed": true,
+          "report_claims_valid": true
+        },
+        "report": {
+          "claims": [
+            {
+              "text": "Current revenue: AED 30409.0565. Change against the prior window: -30.764381708658025 percent. These are accounting contributions, not causal effects. Country contributions to the AED change: AE -13512.0599.",
+              "task_id": "revenue",
+              "citation_chunk_ids": []
+            }
+          ],
+          "limitations": [
+            "All business data is synthetic.",
+            "Model predictions and accounting contributions do not establish causal effects or retention uplift."
+          ]
+        },
+        "results": {
+          "revenue": {
+            "kind": "revenue",
+            "delta": -13512.0599,
+            "checks": {
+              "source_rows_present": true,
+              "decomposition_reconciles": true
+            },
+            "current": 30409.0565,
+            "lineage": [
+              {
+                "query": "SELECT d.country_code AS country_code, c.name AS category, SUM(CASE WHEN d.date >= %(current)s THEN d.net_sales_aed ELSE 0 END) AS current_aed, SUM(CASE WHEN d.date < %(current)s THEN d.net_sales_aed ELSE 0 END) AS previous_aed FROM business.daily_sales d JOIN business.categories c ON d.dataset_version = c.dataset_version AND d.category_id = c.category_id WHERE d.dataset_version = %(dataset_version)s AND d.date BETWEEN %(previous)s AND %(end)s AND (%(country)s::text IS NULL OR d.country_code = %(country)s) GROUP BY d.country_code, c.name;",
+                "row_count": 5,
+                "parameters": {
+                  "end": "2025-12-31",
+                  "country": "AE",
+                  "current": "2025-10-03",
+                  "previous": "2025-07-05",
+                  "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7"
+                },
+                "query_hash": "fd18c5fb9e537309158a83606875d279c0577b725b2ccdbe051e85a0940b5f02",
+                "independent_contract_query_hash": "15d53de59d9569c7568914c3c78d6cfe2851f8306a92d9da2309c5d62b0a84c5"
+              },
+              {
+                "query": "SELECT date_trunc('month',date)::date AS month,sum(net_sales_aed) AS revenue\n        FROM business.daily_sales WHERE dataset_version=%(dataset_version)s\n        AND (%(country)s::text IS NULL OR country_code=%(country)s) GROUP BY 1 ORDER BY 1",
+                "row_count": 48,
+                "parameters": {
+                  "end": "2025-12-31",
+                  "country": "AE",
+                  "current": "2025-10-03",
+                  "previous": "2025-07-05",
+                  "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7"
+                },
+                "query_hash": "1ec965fa81a72bfc4e5cd6e4d34f86b8e05058c3333771c0a9db1bae5fba1702"
+              }
+            ],
+            "monthly": [
+              {
+                "date": "2022-01-01",
+                "revenue": 20067.7266
+              },
+              {
+                "date": "2022-02-01",
+                "revenue": 11015.3755
+              },
+              {
+                "date": "2022-03-01",
+                "revenue": 23010.5425
+              },
+              {
+                "date": "2022-04-01",
+                "revenue": 13120.5825
+              },
+              {
+                "date": "2022-05-01",
+                "revenue": 9286.6557
+              },
+              {
+                "date": "2022-06-01",
+                "revenue": 16480.3013
+              },
+              {
+                "date": "2022-07-01",
+                "revenue": 17322.8769
+              },
+              {
+                "date": "2022-08-01",
+                "revenue": 16513.5007
+              },
+              {
+                "date": "2022-09-01",
+                "revenue": 18861.7503
+              },
+              {
+                "date": "2022-10-01",
+                "revenue": 16692.4748
+              },
+              {
+                "date": "2022-11-01",
+                "revenue": 20137.5915
+              },
+              {
+                "date": "2022-12-01",
+                "revenue": 27591.7482
+              },
+              {
+                "date": "2023-01-01",
+                "revenue": 19171.5433
+              },
+              {
+                "date": "2023-02-01",
+                "revenue": 20695.1139
+              },
+              {
+                "date": "2023-03-01",
+                "revenue": 20837.3292
+              },
+              {
+                "date": "2023-04-01",
+                "revenue": 10619.1974
+              },
+              {
+                "date": "2023-05-01",
+                "revenue": 18943.2376
+              },
+              {
+                "date": "2023-06-01",
+                "revenue": 16427.7143
+              },
+              {
+                "date": "2023-07-01",
+                "revenue": 17833.1476
+              },
+              {
+                "date": "2023-08-01",
+                "revenue": 11881.5522
+              },
+              {
+                "date": "2023-09-01",
+                "revenue": 21250.2647
+              },
+              {
+                "date": "2023-10-01",
+                "revenue": 16557.6253
+              },
+              {
+                "date": "2023-11-01",
+                "revenue": 18789.431
+              },
+              {
+                "date": "2023-12-01",
+                "revenue": 20125.8714
+              },
+              {
+                "date": "2024-01-01",
+                "revenue": 20420.7615
+              },
+              {
+                "date": "2024-02-01",
+                "revenue": 14530.581
+              },
+              {
+                "date": "2024-03-01",
+                "revenue": 15575.7889
+              },
+              {
+                "date": "2024-04-01",
+                "revenue": 17301.4047
+              },
+              {
+                "date": "2024-05-01",
+                "revenue": 17365.7118
+              },
+              {
+                "date": "2024-06-01",
+                "revenue": 15813.51
+              },
+              {
+                "date": "2024-07-01",
+                "revenue": 15649.2116
+              },
+              {
+                "date": "2024-08-01",
+                "revenue": 16931.1329
+              },
+              {
+                "date": "2024-09-01",
+                "revenue": 18689.4626
+              },
+              {
+                "date": "2024-10-01",
+                "revenue": 20051.5617
+              },
+              {
+                "date": "2024-11-01",
+                "revenue": 16425.0872
+              },
+              {
+                "date": "2024-12-01",
+                "revenue": 20431.5589
+              },
+              {
+                "date": "2025-01-01",
+                "revenue": 21353.2779
+              },
+              {
+                "date": "2025-02-01",
+                "revenue": 11723.1767
+              },
+              {
+                "date": "2025-03-01",
+                "revenue": 17464.7769
+              },
+              {
+                "date": "2025-04-01",
+                "revenue": 11389.8044
+              },
+              {
+                "date": "2025-05-01",
+                "revenue": 14802.2328
+              },
+              {
+                "date": "2025-06-01",
+                "revenue": 7084.6471
+              },
+              {
+                "date": "2025-07-01",
+                "revenue": 13608.0909
+              },
+              {
+                "date": "2025-08-01",
+                "revenue": 12709.6416
+              },
+              {
+                "date": "2025-09-01",
+                "revenue": 18309.7415
+              },
+              {
+                "date": "2025-10-01",
+                "revenue": 10968.0993
+              },
+              {
+                "date": "2025-11-01",
+                "revenue": 9468.8254
+              },
+              {
+                "date": "2025-12-01",
+                "revenue": 10774.8556
+              }
+            ],
+            "artifact": {
+              "checksum": "36e7a132e9d04de5434db42c2d2250f1c1c876c028c89947ff038672416206be",
+              "artifact_id": "15513094-ad5a-48e5-874b-1060cf9fa0e4"
+            },
+            "currency": "AED",
+            "findings": [
+              "AE / Electronics: AED -8,322.93 contribution to the period change.",
+              "AE / Fashion: AED -2,643.47 contribution to the period change.",
+              "AE / Wellness: AED -2,407.50 contribution to the period change."
+            ],
+            "previous": 43921.1164,
+            "change_pct": -30.764381708658025,
+            "validation": {
+              "checks": {
+                "finite_numbers": true,
+                "source_lineage": true,
+                "source_rows_present": true,
+                "decomposition_reconciles": true
+              },
+              "decision": "PASS",
+              "judge_type": "deterministic",
+              "llm_judge_executed": false
+            },
+            "limitations": [
+              "Accounting contributions show where the change occurred, not proven causes.",
+              "Synthetic currency rates; merchandise sales exclude tax and shipping.",
+              "LLM-generated SQL was reconciled against an independent metric-contract query."
+            ],
+            "contributions": [
+              {
+                "delta": -8322.9339,
+                "country": "AE",
+                "current": 3222.7325,
+                "category": "Electronics",
+                "previous": 11545.6664
+              },
+              {
+                "delta": -2643.4677,
+                "country": "AE",
+                "current": 7310.9074,
+                "category": "Fashion",
+                "previous": 9954.3751
+              },
+              {
+                "delta": -1096.5519,
+                "country": "AE",
+                "current": 6275.625,
+                "category": "Home & Living",
+                "previous": 7372.1769
+              },
+              {
+                "delta": 958.393,
+                "country": "AE",
+                "current": 5567.4399,
+                "category": "Outdoors",
+                "previous": 4609.0469
+              },
+              {
+                "delta": -2407.4994,
+                "country": "AE",
+                "current": 8032.3517,
+                "category": "Wellness",
+                "previous": 10439.8511
+              }
+            ],
+            "current_window": [
+              "2025-10-03",
+              "2025-12-31"
+            ],
+            "previous_window": [
+              "2025-07-05",
+              "2025-10-02"
+            ]
+          }
+        },
+        "failures": {},
+        "limitations": [
+          "Real NVIDIA classification/planning, bounded generated revenue SQL, deterministic numerical tools, hybrid retrieval, reporting and semantic judging. Hard checks cannot be overridden by the model. OpenRouter is disabled; this is not a published architecture benchmark."
+        ],
+        "execution_type": "real_provider",
+        "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7",
+        "database_profile": "cloud",
+        "execution_policy": {
+          "parallel": true,
+          "recovery": true,
+          "architecture": "E",
+          "semantic_judge": true
+        }
+      },
+      "events": [
+        {
+          "sequence": 1,
+          "event_type": "planning_started",
+          "payload": {
+            "execution_type": "real_provider"
+          },
+          "emitted_at": "2026-12-03T07:54:14.083653+00:00"
+        },
+        {
+          "sequence": 2,
+          "event_type": "provider_role_started",
+          "payload": {
+            "role": "classifier",
+            "reasoning": "off"
+          },
+          "emitted_at": "2026-12-03T07:54:17.398860+00:00"
+        },
+        {
+          "sequence": 3,
+          "event_type": "provider_role_completed",
+          "payload": {
+            "role": "classifier",
+            "reasoning": "off",
+            "schema_validated": true
+          },
+          "emitted_at": "2026-12-03T07:54:23.472633+00:00"
+        },
+        {
+          "sequence": 4,
+          "event_type": "question_classified",
+          "payload": {
+            "supported": true,
+            "capabilities": [
+              "revenue"
+            ]
+          },
+          "emitted_at": "2026-12-03T07:54:25.388404+00:00"
+        },
+        {
+          "sequence": 5,
+          "event_type": "provider_role_started",
+          "payload": {
+            "role": "planner",
+            "reasoning": "low"
+          },
+          "emitted_at": "2026-12-03T07:54:27.302669+00:00"
+        },
+        {
+          "sequence": 6,
+          "event_type": "provider_role_completed",
+          "payload": {
+            "role": "planner",
+            "reasoning": "low",
+            "schema_validated": true
+          },
+          "emitted_at": "2026-12-03T07:54:38.368215+00:00"
+        },
+        {
+          "sequence": 7,
+          "event_type": "run_started",
+          "payload": {
+            "plan": {
+              "tasks": [
+                {
+                  "task_id": "revenue",
+                  "mandatory": true,
+                  "acceptance": [
+                    "Retrieve UAE net revenue for the latest period",
+                    "Retrieve UAE net revenue for the preceding period",
+                    "Show the accounting change between latest and preceding UAE net revenue"
+                  ],
+                  "capability": "revenue",
+                  "dependencies": []
+                }
+              ],
+              "country": "AE",
+              "horizon": 90
+            },
+            "resume": false,
+            "execution_type": "real_provider"
+          },
+          "emitted_at": "2026-12-03T07:54:40.312024+00:00"
+        },
+        {
+          "sequence": 8,
+          "event_type": "task_started",
+          "payload": {
+            "attempt": 1,
+            "task_id": "revenue",
+            "capability": "revenue"
+          },
+          "emitted_at": "2026-12-03T07:54:47.938130+00:00"
+        },
+        {
+          "sequence": 9,
+          "event_type": "task_failed",
+          "payload": {
+            "attempt": 1,
+            "task_id": "revenue",
+            "injected": true,
+            "failure_class": "transient"
+          },
+          "emitted_at": "2026-12-03T07:54:49.831753+00:00"
+        },
+        {
+          "sequence": 10,
+          "event_type": "retry_scheduled",
+          "payload": {
+            "task_id": "revenue",
+            "next_attempt": 2,
+            "delay_seconds": 0.15
+          },
+          "emitted_at": "2026-12-03T07:54:51.740769+00:00"
+        },
+        {
+          "sequence": 11,
+          "event_type": "task_started",
+          "payload": {
+            "attempt": 2,
+            "task_id": "revenue",
+            "capability": "revenue"
+          },
+          "emitted_at": "2026-12-03T07:54:55.321312+00:00"
+        },
+        {
+          "sequence": 12,
+          "event_type": "provider_role_started",
+          "payload": {
+            "role": "sql",
+            "reasoning": "low"
+          },
+          "emitted_at": "2026-12-03T07:54:58.726972+00:00"
+        },
+        {
+          "sequence": 13,
+          "event_type": "provider_role_completed",
+          "payload": {
+            "role": "sql",
+            "reasoning": "low",
+            "schema_validated": true
+          },
+          "emitted_at": "2026-12-03T07:55:11.633604+00:00"
+        },
+        {
+          "sequence": 14,
+          "event_type": "task_succeeded",
+          "payload": {
+            "attempt": 2,
+            "task_id": "revenue",
+            "artifact": {
+              "checksum": "36e7a132e9d04de5434db42c2d2250f1c1c876c028c89947ff038672416206be",
+              "artifact_id": "15513094-ad5a-48e5-874b-1060cf9fa0e4"
+            },
+            "validation": {
+              "checks": {
+                "finite_numbers": true,
+                "source_lineage": true,
+                "source_rows_present": true,
+                "decomposition_reconciles": true
+              },
+              "decision": "PASS",
+              "judge_type": "deterministic",
+              "llm_judge_executed": false
+            }
+          },
+          "emitted_at": "2026-12-03T07:55:23.455246+00:00"
+        },
+        {
+          "sequence": 15,
+          "event_type": "provider_role_started",
+          "payload": {
+            "role": "reporting",
+            "reasoning": "off"
+          },
+          "emitted_at": "2026-12-03T07:55:31.054235+00:00"
+        },
+        {
+          "sequence": 16,
+          "event_type": "provider_role_completed",
+          "payload": {
+            "role": "reporting",
+            "reasoning": "off",
+            "schema_validated": true
+          },
+          "emitted_at": "2026-12-03T07:55:38.441571+00:00"
+        },
+        {
+          "sequence": 17,
+          "event_type": "report_contract_revision",
+          "payload": {
+            "code": "REAL_REPORT_FACT_REFERENCE_INVALID",
+            "location": "claims.revenue"
+          },
+          "emitted_at": "2026-12-03T07:55:43.267787+00:00"
+        },
+        {
+          "sequence": 18,
+          "event_type": "provider_role_started",
+          "payload": {
+            "role": "reporting",
+            "reasoning": "off"
+          },
+          "emitted_at": "2026-12-03T07:55:45.179171+00:00"
+        },
+        {
+          "sequence": 19,
+          "event_type": "provider_role_completed",
+          "payload": {
+            "role": "reporting",
+            "reasoning": "off",
+            "schema_validated": true
+          },
+          "emitted_at": "2026-12-03T07:55:51.952725+00:00"
+        },
+        {
+          "sequence": 20,
+          "event_type": "provider_role_started",
+          "payload": {
+            "role": "judge",
+            "reasoning": "high"
+          },
+          "emitted_at": "2026-12-03T07:55:56.761419+00:00"
+        },
+        {
+          "sequence": 21,
+          "event_type": "provider_role_completed",
+          "payload": {
+            "role": "judge",
+            "reasoning": "high",
+            "schema_validated": true
+          },
+          "emitted_at": "2026-12-03T07:56:20.046957+00:00"
+        },
+        {
+          "sequence": 22,
+          "event_type": "semantic_judgment",
+          "payload": {
+            "decision": "PASS",
+            "question_addressed": true,
+            "report_claims_valid": true
+          },
+          "emitted_at": "2026-12-03T07:56:21.976593+00:00"
+        },
+        {
+          "sequence": 23,
+          "event_type": "run_finished",
+          "payload": {
+            "status": "completed",
+            "failed_tasks": {},
+            "accepted_tasks": [
+              "revenue"
+            ]
+          },
+          "emitted_at": "2026-12-03T07:56:25.339825+00:00"
+        }
+      ],
+      "is_example": true,
+      "recording_note": "Recorded real-provider execution on synthetic data. Viewing this example does not train models or call NVIDIA."
+    },
+    {
+      "run_id": "1f7f8ba2-b042-4271-af8c-6841370753b4",
+      "title": "Canonical knowledge and citations",
+      "question": "Explain the internal net merchandise revenue definition, including refund timing and excluded charges.",
+      "status": "completed",
+      "execution_type": "real_provider",
+      "created_at": "2026-12-03T08:16:41.198780+00:00",
+      "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7",
+      "result": {
+        "plan": {
+          "tasks": [
+            {
+              "task_id": "research",
+              "mandatory": true,
+              "acceptance": [
+                "Explain the internal net merchandise revenue definition, including refund timing and excluded charges"
+              ],
+              "capability": "research",
+              "dependencies": []
+            }
+          ],
+          "country": null,
+          "horizon": 90
+        },
+        "judge": {
+          "decision": "PASS",
+          "explanation": "The research claim matches the canonical revenue contract definition: completed order-item quantity times native-currency unit price less line discount, converted to AED at the completion-date synthetic FX rate; tax and shipping excluded; cancelled and pending purchases excluded; successful refunds reduce revenue on the refund date using that date's FX rate; unrefunded returns do not reduce the ledger; negative daily revenue is possible. No causal or retention-uplift claim is made. The original question about net merchandise revenue definition, refund timing, and excluded charges is answered.",
+          "checked_task_ids": [
+            "research"
+          ],
+          "question_addressed": true,
+          "report_claims_valid": true
+        },
+        "report": {
+          "claims": [
+            {
+              "text": "Net merchandise revenue is the sum of completed order-item quantity times native-currency unit price, less the line discount, converted to AED using the synthetic FX rate on the completion date. Tax and shipping are excluded. Cancelled and pending purchases do not contribute completed sales. Successful refunds reduce revenue on the refund date using that date's synthetic FX rate. Returns requested but not refunded do not yet reduce the ledger. Revenue can be negative on a date with more refunds than sales.",
+              "task_id": "research",
+              "citation_chunk_ids": [
+                "58de7e38-acae-5472-8edd-015783c3971c",
+                "aea7669b-fade-5960-bc7c-9ec1d0945f5d",
+                "dd225496-2ce6-5015-aade-f4ff620e8e29",
+                "ddf02780-1221-56d9-b7e9-29872eec261a"
+              ]
+            }
+          ],
+          "limitations": [
+            "All business data is synthetic.",
+            "Model predictions and accounting contributions do not establish causal effects or retention uplift."
+          ]
+        },
+        "results": {
+          "research": {
+            "kind": "research",
+            "checks": {
+              "citations_present": true,
+              "canonical_checksums_match": true
+            },
+            "lineage": [
+              {
+                "source": "knowledge.documents + knowledge.chunks",
+                "chunk_ids": [
+                  "58de7e38-acae-5472-8edd-015783c3971c",
+                  "aea7669b-fade-5960-bc7c-9ec1d0945f5d",
+                  "dd225496-2ce6-5015-aade-f4ff620e8e29",
+                  "ddf02780-1221-56d9-b7e9-29872eec261a"
+                ],
+                "namespace": "aegis-knowledge-7b882309a1f42c2c"
+              }
+            ],
+            "artifact": {
+              "checksum": "6ff7480bab071484ef7dc6a82d05faef94813d91f7799a3727332a559ba78892",
+              "artifact_id": "c84874a3-d0e2-4f55-8fca-88d5e75a20f0"
+            },
+            "findings": [
+              "NovaMart revenue metric contract\n# NovaMart revenue metric contract\n\nThis is fictional NovaMart business knowledge for the synthetic AegisAI demonstration. It is a definition, not evidence that any particular event caused a change.\n\nNet merchandise revenue is the sum of completed order-item quantity times native-currency unit price, less the line discount, converted to AED using the synthetic FX rate on the completion date. Tax and shipping are excluded. Cancelled and pending purchases do not contribute completed sales. Successful refunds reduce revenue on the refund date using that date's synthetic FX rate. Returns requested but not refunded do not yet reduce the ledger. Revenue can be negative on a date with more refunds than sales.\n\nThe standard diagnostic compares the last 90 dataset days with the preceding 90 days. Country and category contributions must sum exactly to the total AED change. The supported countries ",
+              "NovaMart revenue metric contract\nare UAE (AE), Saudi Arabia (SA), and the United Kingdom (GB). A country filter must apply to both comparison windows. The dataset's latest date, rather than today's wall-clock date, anchors historical analysis.\n\nA contribution decomposition identifies where an accounting change occurred. It does not establish causation or prove that campaigns, stockouts or policy changes produced the change. Any recommendation must distinguish measured associations from tested causal effects. The synthetic FX rates are analytical fixtures, not historical market exchange-rate observations.",
+              "NovaMart forecasting interpretation guide\n# NovaMart forecasting interpretation guide\n\nThis fictional methodology guide describes the implemented analytical tool. A sales forecast estimates future recorded net revenue, not unconstrained demand. Historical missing transaction dates are filled with zero only because the generated ledger is a validated complete source. Stock availability and censored demand require separate evidence before interpreting low sales as low demand.\n\nSupported forecast horizons are 30, 60 and 90 days after the dataset's last observation. Candidate methods are naive, seasonal naive, exponential smoothing and Random Forest. Three chronological validation folds choose the candidate. A later held-out period measures performance independently of candidate selection. No method is guaranteed to beat the naive baseline, and weak measured results must be retained.\n\nThe tool uses earlier validation residuals for a",
+              "NovaMart customer inactivity and retention guide\n# NovaMart customer inactivity and retention guide\n\nThis fictional analytical guide defines customer inactivity for the synthetic retailer. The initial target is no completed purchase in the following 90 days. It is an inactivity proxy, not a statement that the customer has permanently left. The proposed observation window is 180 days. Labels must mature for the full following 90 days before training or evaluation.\n\nRFM features summarize recency, completed purchase frequency and historical monetary value. Features must use events available at the observation cutoff. Refunds and support or session events must obey their own timestamps. Temporal cohorts require purging to keep outcome windows from leaking across training and evaluation periods. Customer-disjoint validation remains a separate outstanding check.\n\nImplemented candidates include a prevalence baseline, Logistic Regression and "
+            ],
+            "citations": [
+              {
+                "text": "NovaMart revenue metric contract\n# NovaMart revenue metric contract\n\nThis is fictional NovaMart business knowledge for the synthetic AegisAI demonstration. It is a definition, not evidence that any particular event caused a change.\n\nNet merchandise revenue is the sum of completed order-item quantity times native-currency unit price, less the line discount, converted to AED using the synthetic FX rate on the completion date. Tax and shipping are excluded. Cancelled and pending purchases do not contribute completed sales. Successful refunds reduce revenue on the refund date using that date's synthetic FX rate. Returns requested but not refunded do not yet reduce the ledger. Revenue can be negative on a date with more refunds than sales.\n\nThe standard diagnostic compares the last 90 dataset days with the preceding 90 days. Country and category contributions must sum exactly to the total AED change. The supported countries ",
+                "title": "NovaMart revenue metric contract",
+                "version": 1,
+                "checksum": "a2a447333890753fa20aba99fc63d9e5ad6c917f15cf6f7d62d692f320456155",
+                "chunk_id": "58de7e38-acae-5472-8edd-015783c3971c",
+                "document_id": "54d7dd1b-4e0d-552e-ba15-b408324ae947",
+                "rerank_score": -2.2370800971984863
+              },
+              {
+                "text": "NovaMart revenue metric contract\nare UAE (AE), Saudi Arabia (SA), and the United Kingdom (GB). A country filter must apply to both comparison windows. The dataset's latest date, rather than today's wall-clock date, anchors historical analysis.\n\nA contribution decomposition identifies where an accounting change occurred. It does not establish causation or prove that campaigns, stockouts or policy changes produced the change. Any recommendation must distinguish measured associations from tested causal effects. The synthetic FX rates are analytical fixtures, not historical market exchange-rate observations.",
+                "title": "NovaMart revenue metric contract",
+                "version": 1,
+                "checksum": "2d244774248b0b47cced8e5e9a2e5b074d6c47ded0c54c2adcc803e13591d82a",
+                "chunk_id": "aea7669b-fade-5960-bc7c-9ec1d0945f5d",
+                "document_id": "54d7dd1b-4e0d-552e-ba15-b408324ae947",
+                "rerank_score": -3.5784950256347656
+              },
+              {
+                "text": "NovaMart forecasting interpretation guide\n# NovaMart forecasting interpretation guide\n\nThis fictional methodology guide describes the implemented analytical tool. A sales forecast estimates future recorded net revenue, not unconstrained demand. Historical missing transaction dates are filled with zero only because the generated ledger is a validated complete source. Stock availability and censored demand require separate evidence before interpreting low sales as low demand.\n\nSupported forecast horizons are 30, 60 and 90 days after the dataset's last observation. Candidate methods are naive, seasonal naive, exponential smoothing and Random Forest. Three chronological validation folds choose the candidate. A later held-out period measures performance independently of candidate selection. No method is guaranteed to beat the naive baseline, and weak measured results must be retained.\n\nThe tool uses earlier validation residuals for a",
+                "title": "NovaMart forecasting interpretation guide",
+                "version": 1,
+                "checksum": "b608acda57f42aed3dd150ac6ff943e3d9d6065ae6a7017342d183038786de67",
+                "chunk_id": "dd225496-2ce6-5015-aade-f4ff620e8e29",
+                "document_id": "c8306535-999f-580b-9269-9fc222172183",
+                "rerank_score": -3.6350009441375732
+              },
+              {
+                "text": "NovaMart customer inactivity and retention guide\n# NovaMart customer inactivity and retention guide\n\nThis fictional analytical guide defines customer inactivity for the synthetic retailer. The initial target is no completed purchase in the following 90 days. It is an inactivity proxy, not a statement that the customer has permanently left. The proposed observation window is 180 days. Labels must mature for the full following 90 days before training or evaluation.\n\nRFM features summarize recency, completed purchase frequency and historical monetary value. Features must use events available at the observation cutoff. Refunds and support or session events must obey their own timestamps. Temporal cohorts require purging to keep outcome windows from leaking across training and evaluation periods. Customer-disjoint validation remains a separate outstanding check.\n\nImplemented candidates include a prevalence baseline, Logistic Regression and ",
+                "title": "NovaMart customer inactivity and retention guide",
+                "version": 1,
+                "checksum": "1b89a571c988e44e46a7592f7be41bfd40cd417e933210640d5436e1d4ea2033",
+                "chunk_id": "ddf02780-1221-56d9-b7e9-29872eec261a",
+                "document_id": "d1c203e8-f46f-567f-bfc3-f13553a1de03",
+                "rerank_score": -3.702652931213379
+              }
+            ],
+            "namespace": "aegis-knowledge-7b882309a1f42c2c",
+            "retrieval": "dense_bm25_rrf_nvidia_rerank",
+            "validation": {
+              "checks": {
+                "finite_numbers": true,
+                "source_lineage": true,
+                "citations_present": true,
+                "canonical_checksums_match": true
+              },
+              "decision": "PASS",
+              "judge_type": "deterministic",
+              "llm_judge_executed": false
+            },
+            "limitations": [
+              "Fictional internal documents; retrieval relevance is not proof of causal effects.",
+              "BM25 uses deterministic hashed lexical tokens and server-side IDF; no fuzzy matching is claimed."
+            ]
+          }
+        },
+        "failures": {},
+        "limitations": [
+          "Real NVIDIA classification/planning, bounded generated revenue SQL, deterministic numerical tools, hybrid retrieval, reporting and semantic judging. Hard checks cannot be overridden by the model. OpenRouter is disabled; this is not a published architecture benchmark."
+        ],
+        "execution_type": "real_provider",
+        "dataset_version": "f4b19b2c-78d0-5218-a73c-207e058c45c7",
+        "database_profile": "cloud",
+        "execution_policy": {
+          "parallel": true,
+          "recovery": true,
+          "architecture": "E",
+          "semantic_judge": true
+        }
+      },
+      "events": [
+        {
+          "sequence": 1,
+          "event_type": "planning_started",
+          "payload": {
+            "execution_type": "real_provider"
+          },
+          "emitted_at": "2026-12-03T08:16:44.568260+00:00"
+        },
+        {
+          "sequence": 2,
+          "event_type": "provider_role_started",
+          "payload": {
+            "role": "classifier",
+            "reasoning": "off"
+          },
+          "emitted_at": "2026-12-03T08:16:47.914733+00:00"
+        },
+        {
+          "sequence": 3,
+          "event_type": "provider_role_completed",
+          "payload": {
+            "role": "classifier",
+            "reasoning": "off",
+            "schema_validated": true
+          },
+          "emitted_at": "2026-12-03T08:16:53.942929+00:00"
+        },
+        {
+          "sequence": 4,
+          "event_type": "question_classified",
+          "payload": {
+            "supported": true,
+            "capabilities": [
+              "research"
+            ]
+          },
+          "emitted_at": "2026-12-03T08:16:55.974037+00:00"
+        },
+        {
+          "sequence": 5,
+          "event_type": "provider_role_started",
+          "payload": {
+            "role": "planner",
+            "reasoning": "low"
+          },
+          "emitted_at": "2026-12-03T08:16:57.878336+00:00"
+        },
+        {
+          "sequence": 6,
+          "event_type": "provider_role_completed",
+          "payload": {
+            "role": "planner",
+            "reasoning": "low",
+            "schema_validated": true
+          },
+          "emitted_at": "2026-12-03T08:17:08.304578+00:00"
+        },
+        {
+          "sequence": 7,
+          "event_type": "run_started",
+          "payload": {
+            "plan": {
+              "tasks": [
+                {
+                  "task_id": "research",
+                  "mandatory": true,
+                  "acceptance": [
+                    "Explain the internal net merchandise revenue definition, including refund timing and excluded charges"
+                  ],
+                  "capability": "research",
+                  "dependencies": []
+                }
+              ],
+              "country": null,
+              "horizon": 90
+            },
+            "resume": false,
+            "execution_type": "real_provider"
+          },
+          "emitted_at": "2026-12-03T08:17:10.226548+00:00"
+        },
+        {
+          "sequence": 8,
+          "event_type": "task_started",
+          "payload": {
+            "attempt": 1,
+            "task_id": "research",
+            "capability": "research"
+          },
+          "emitted_at": "2026-12-03T08:17:17.654300+00:00"
+        },
+        {
+          "sequence": 9,
+          "event_type": "task_succeeded",
+          "payload": {
+            "attempt": 1,
+            "task_id": "research",
+            "artifact": {
+              "checksum": "6ff7480bab071484ef7dc6a82d05faef94813d91f7799a3727332a559ba78892",
+              "artifact_id": "c84874a3-d0e2-4f55-8fca-88d5e75a20f0"
+            },
+            "validation": {
+              "checks": {
+                "finite_numbers": true,
+                "source_lineage": true,
+                "citations_present": true,
+                "canonical_checksums_match": true
+              },
+              "decision": "PASS",
+              "judge_type": "deterministic",
+              "llm_judge_executed": false
+            }
+          },
+          "emitted_at": "2026-12-03T08:17:34.744434+00:00"
+        },
+        {
+          "sequence": 10,
+          "event_type": "provider_role_started",
+          "payload": {
+            "role": "reporting",
+            "reasoning": "off"
+          },
+          "emitted_at": "2026-12-03T08:17:42.317351+00:00"
+        },
+        {
+          "sequence": 11,
+          "event_type": "provider_role_completed",
+          "payload": {
+            "role": "reporting",
+            "reasoning": "off",
+            "schema_validated": true
+          },
+          "emitted_at": "2026-12-03T08:18:16.909181+00:00"
+        },
+        {
+          "sequence": 12,
+          "event_type": "report_contract_revision",
+          "payload": {
+            "code": "REAL_REPORT_TASK_COVERAGE_INVALID",
+            "location": "report"
+          },
+          "emitted_at": "2026-12-03T08:18:21.854429+00:00"
+        },
+        {
+          "sequence": 13,
+          "event_type": "provider_role_started",
+          "payload": {
+            "role": "reporting",
+            "reasoning": "off"
+          },
+          "emitted_at": "2026-12-03T08:18:23.738706+00:00"
+        },
+        {
+          "sequence": 14,
+          "event_type": "provider_role_completed",
+          "payload": {
+            "role": "reporting",
+            "reasoning": "off",
+            "schema_validated": true
+          },
+          "emitted_at": "2026-12-03T08:18:31.467363+00:00"
+        },
+        {
+          "sequence": 15,
+          "event_type": "provider_role_started",
+          "payload": {
+            "role": "judge",
+            "reasoning": "high"
+          },
+          "emitted_at": "2026-12-03T08:18:36.264434+00:00"
+        },
+        {
+          "sequence": 16,
+          "event_type": "provider_role_completed",
+          "payload": {
+            "role": "judge",
+            "reasoning": "high",
+            "schema_validated": true
+          },
+          "emitted_at": "2026-12-03T08:19:08.519083+00:00"
+        },
+        {
+          "sequence": 17,
+          "event_type": "semantic_judgment",
+          "payload": {
+            "decision": "PASS",
+            "question_addressed": true,
+            "report_claims_valid": true
+          },
+          "emitted_at": "2026-12-03T08:19:10.421953+00:00"
+        },
+        {
+          "sequence": 18,
+          "event_type": "run_finished",
+          "payload": {
+            "status": "completed",
+            "failed_tasks": {},
+            "accepted_tasks": [
+              "research"
+            ]
+          },
+          "emitted_at": "2026-12-03T08:19:13.818380+00:00"
+        }
+      ],
+      "is_example": true,
+      "recording_note": "Recorded real-provider execution on synthetic data. Viewing this example does not train models or call NVIDIA."
+    }
+  ]
+}

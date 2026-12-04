@@ -2,7 +2,7 @@
 
 from psycopg import Connection, sql
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # key specification, data columns, references (column, referenced table, key)
 TABLES: dict[str, tuple[str, str, list[tuple[str, str, str]]]] = {
@@ -339,7 +339,7 @@ def _migrate_v3(conn: Connection, managed: bool = False) -> bool:
     return True
 
 
-def migrate(conn: Connection, managed: bool = False) -> bool:
+def _migrate_v4(conn: Connection, managed: bool = False) -> bool:
     changed = _migrate_v3(conn, managed)
     if conn.execute("SELECT 1 FROM app.schema_migrations WHERE version=4").fetchone():
         return changed
@@ -391,4 +391,14 @@ def migrate(conn: Connection, managed: bool = False) -> bool:
                         )
                     )
     conn.execute("INSERT INTO app.schema_migrations(version) VALUES (4)")
+    return True
+
+
+def migrate(conn: Connection, managed: bool = False) -> bool:
+    changed = _migrate_v4(conn, managed)
+    if conn.execute("SELECT 1 FROM app.schema_migrations WHERE version=5").fetchone():
+        return changed
+    conn.execute("ALTER TABLE app.artifacts ADD COLUMN IF NOT EXISTS content_json text")
+    conn.execute("ALTER TABLE app.runs ADD COLUMN IF NOT EXISTS workflow_run_id text")
+    conn.execute("INSERT INTO app.schema_migrations(version) VALUES (5)")
     return True
