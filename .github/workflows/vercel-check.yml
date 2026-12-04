@@ -28,22 +28,24 @@ jobs:
       - name: Install locked runtime only
         run: |
           python -m pip install uv==0.13.10
-          uv sync --frozen --no-dev
+          uv sync --frozen --no-dev --no-install-project
       - name: Build frontend and workflow manifest
         run: |
           npm run build
           uv run --no-sync python - <<'PY'
           import importlib
+          import importlib.util
           import tomllib
           from pathlib import Path
-          from aegis.workflows import wf
 
+          assert importlib.util.find_spec('aegis') is None, 'Expected a dependencies-only runtime'
           config = tomllib.loads(Path('pyproject.toml').read_text())
           entrypoint = config['tool']['vercel']['workflows'][0]['entrypoint']
           module, _, attribute = entrypoint.partition(':')
           source = Path(*module.split('.')).with_suffix('.py')
           assert source.is_file(), f'Vercel cannot resolve {entrypoint}: missing {source}'
-          assert getattr(importlib.import_module(module), attribute) is wf
+          registry = getattr(importlib.import_module(module), attribute)
+          assert registry is importlib.import_module('aegis.workflows').wf
           PY
           uv run --no-sync python -m vercel.workflow manifest
       - name: Check public example, private access and package footprint
