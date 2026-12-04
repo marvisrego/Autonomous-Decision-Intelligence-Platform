@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "fastapi",
+  "regions": ["sin1"],
+  "env": {
+    "APP_ENV": "production",
+    "AEGIS_RUNTIME_PROFILE": "cloud",
+    "EXECUTION_BACKEND": "vercel_workflow",
+    "ARTIFACT_BACKEND": "postgres"
+  },
+  "functions": {
+    "app.py": {
+      "maxDuration": 300,
+      "excludeFiles": "{.local/**,.venv/**,.env*,artifacts/**,tests/**,docs/**,knowledge/**,frontend/node_modules/**,frontend/e2e/**,requirements/**,scripts/**,**/__pycache__/**,backend/src/aegis/evaluation_*.py}"
+    }
+  }
+}

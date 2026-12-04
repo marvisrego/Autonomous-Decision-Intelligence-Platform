@@ -1358,3 +1358,24 @@ pre {
     scroll-behavior: auto !important;
   }
 }
+.recorded-notice .live-dot {
+  animation: none;
+  background: #d6a967;
+}
+.recorded-examples {
+  margin: 24px 0;
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.recorded-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+}
+.recorded-list .small-button {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}

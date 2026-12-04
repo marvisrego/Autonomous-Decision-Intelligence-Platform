@@ -133,27 +133,43 @@ class Store:
         content = json.dumps(value, default=json_default, sort_keys=True, allow_nan=False).encode()
         checksum = hashlib.sha256(content).hexdigest()
         aid = str(uuid4())
-        root = self.settings.artifact_root.resolve()
-        destination = root / rid / f"{aid}.json"
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        # No arbitrary filenames or untrusted paths are accepted from clients or models.
-        destination.write_bytes(content)
+        destination = None
+        if self.settings.artifact_backend == "local":
+            root = self.settings.artifact_root.resolve()
+            destination = root / rid / f"{aid}.json"
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            # No arbitrary filenames or untrusted paths are accepted from clients or models.
+            destination.write_bytes(content)
+        elif len(content) > 4 * 1024 * 1024:
+            raise ValueError("ARTIFACT_SIZE_LIMIT")
         with connection(self.settings) as conn:
+            durable = self.settings.artifact_backend == "postgres"
+            fields = ",content_json" if durable else ""
+            placeholder = ",%s" if durable else ""
+            values = (
+                aid,
+                rid,
+                task_id,
+                attempt,
+                checksum,
+                checksum,
+                f"{rid}/{aid}.json",
+            )
             row = conn.execute(
-                "INSERT INTO app.artifacts(artifact_id,run_id,task_id,attempt_id,fingerprint,checksum,relative_path,media_type,metadata) VALUES(%s,%s,%s,%s,%s,%s,%s,'application/json',%s) ON CONFLICT(run_id,task_id,fingerprint) DO NOTHING RETURNING artifact_id",
+                "INSERT INTO app.artifacts(artifact_id,run_id,task_id,attempt_id,fingerprint,checksum,relative_path,media_type,metadata"
+                + fields
+                + ") VALUES(%s,%s,%s,%s,%s,%s,%s,'application/json',%s"
+                + placeholder
+                + ") ON CONFLICT(run_id,task_id,fingerprint) DO NOTHING RETURNING artifact_id",
                 (
-                    aid,
-                    rid,
-                    task_id,
-                    attempt,
-                    checksum,
-                    checksum,
-                    str(destination.relative_to(root)),
+                    *values[:7],
                     Jsonb({"kind": value.get("kind"), "validated": validated}),
+                    *((content.decode("utf-8"),) if durable else ()),
                 ),
             ).fetchone()
             if not row:
-                destination.unlink(missing_ok=True)
+                if destination is not None:
+                    destination.unlink(missing_ok=True)
                 existing = conn.execute(
                     "SELECT artifact_id FROM app.artifacts WHERE run_id=%s AND task_id=%s AND fingerprint=%s",
                     (rid, task_id, checksum),
@@ -174,18 +190,27 @@ class Store:
         record = self.read_artifact(str(row["artifact_id"]), row["user_id"])
         if not record:
             return None
-        value = json.loads(record[0].read_text(encoding="utf-8"))
+        payload = record[0].read_bytes() if isinstance(record[0], Path) else record[0]
+        value = json.loads(payload)
         value["artifact"] = {"artifact_id": str(row["artifact_id"]), "checksum": row["checksum"]}
         return value
 
-    def read_artifact(self, aid: str, user_id: str) -> tuple[Path, str] | None:
+    def read_artifact(self, aid: str, user_id: str) -> tuple[Path | bytes, str] | None:
         with connection(self.settings) as conn:
+            fields = ",a.content_json" if self.settings.artifact_backend == "postgres" else ""
             row = conn.execute(
-                "SELECT a.relative_path,a.media_type,a.checksum FROM app.artifacts a JOIN app.runs r USING(run_id) WHERE a.artifact_id=%s AND r.user_id=%s",
+                "SELECT a.relative_path,a.media_type,a.checksum"
+                + fields
+                + " FROM app.artifacts a JOIN app.runs r USING(run_id) WHERE a.artifact_id=%s AND r.user_id=%s",
                 (aid, user_id),
             ).fetchone()
         if not row:
             return None
+        if row.get("content_json") is not None:
+            body = row["content_json"].encode("utf-8")
+            if hashlib.sha256(body).hexdigest() != row["checksum"]:
+                raise ValueError("ARTIFACT_CHECKSUM_MISMATCH")
+            return body, row["media_type"]
         root = self.settings.artifact_root.resolve()
         path = (root / row["relative_path"]).resolve()
         if not path.is_relative_to(root) or not path.is_file():
@@ -193,3 +218,32 @@ class Store:
         if hashlib.sha256(path.read_bytes()).hexdigest() != row["checksum"]:
             raise ValueError("ARTIFACT_CHECKSUM_MISMATCH")
         return path, row["media_type"]
+
+    def workflow_id(self, rid: str, workflow_id: str) -> None:
+        with connection(self.settings) as conn:
+            conn.execute(
+                "UPDATE app.runs SET workflow_run_id=%s WHERE run_id=%s",
+                (workflow_id, rid),
+            )
+
+    def fail_active(self, rid: str, code: str, *, cancel: bool = False) -> bool:
+        with connection(self.settings) as conn:
+            return (
+                conn.execute(
+                    "UPDATE app.runs SET status='failed',error_code=%s,completed_at=now(),cancel_requested=cancel_requested OR %s WHERE run_id=%s AND status IN ('queued','running','interrupted') RETURNING run_id",
+                    (code, cancel, rid),
+                ).fetchone()
+                is not None
+            )
+
+    def ensure_hosted_schema(self) -> None:
+        with connection(self.settings) as conn:
+            conn.execute("SELECT content_json FROM app.artifacts LIMIT 0")
+            conn.execute("SELECT workflow_run_id FROM app.runs LIMIT 0")
+
+    def reconcile_lease(self, rid: str, user_id: str) -> None:
+        with connection(self.settings) as conn:
+            conn.execute(
+                "UPDATE app.runs SET status='interrupted',error_code='LEASE_EXPIRED' WHERE run_id=%s AND user_id=%s AND status IN ('queued','running') AND lease_expires_at<clock_timestamp()",
+                (rid, user_id),
+            )

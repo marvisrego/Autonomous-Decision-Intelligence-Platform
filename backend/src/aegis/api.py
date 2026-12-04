@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
@@ -16,6 +17,7 @@ from aegis.config import Settings, get_settings
 from aegis.contracts import Plan, RunRequest, Task
 from aegis.database import active_dataset, connection
 from aegis.engine import Engine
+from aegis.examples import recorded_examples, recorded_run
 from aegis.providers import ClarificationRequired, MockPlanner
 from aegis.reports import csv_report, html_report
 from aegis.store import AdmissionDenied, Store
@@ -87,12 +89,37 @@ def create_app() -> FastAPI:
         tasks.add(task)
         task.add_done_callback(tasks.discard)
 
+    async def dispatch(
+        settings: Settings, rid: str, plan: Plan | None, data: dict, resume: bool = False
+    ) -> None:
+        if settings.execution_backend == "local":
+            background(settings, rid, plan, data, resume)
+            return
+        from vercel import workflow
+
+        from aegis.workflows import analysis_workflow
+
+        store = Store(settings)
+        try:
+            handle = await workflow.start(analysis_workflow, rid=rid)
+            await asyncio.to_thread(store.workflow_id, rid, handle.run_id)
+            await asyncio.to_thread(
+                store.emit, rid, "workflow_enqueued", {"backend": "vercel_workflow"}
+            )
+        except Exception:
+            # A failed acknowledgement can still have queued work. Cancel the
+            # app run rather than blindly issuing a second platform workflow.
+            await asyncio.to_thread(
+                store.fail_active, rid, "WORKFLOW_DISPATCH_UNAVAILABLE", cancel=True
+            )
+            raise HTTPException(503, "Analysis dispatch is unavailable; try again later") from None
+
     @app.exception_handler(Exception)
     async def unexpected_error(request: Request, exc: Exception) -> Response:
         return Response(
             json.dumps(
                 {
-                    "detail": "Service operation failed; inspect local setup and safe execution events"
+                    "detail": "Service operation failed; check the deployment configuration or try again later"
                 }
             ),
             status_code=503,
@@ -110,12 +137,16 @@ def create_app() -> FastAPI:
                 conn.execute("SELECT 1")
             with connection(settings, reader=True) as conn:
                 conn.execute("SELECT 1")
+            if settings.execution_backend == "vercel_workflow":
+                Store(settings).ensure_hosted_schema()
         except Exception as exc:
             raise HTTPException(503, "Database configuration is not ready") from exc
         return {
             "status": "ready",
             "execution_type": settings.execution_mode,
             "database_profile": settings.database_profile,
+            "execution_backend": settings.execution_backend,
+            "artifact_backend": settings.artifact_backend,
         }
 
     @app.get("/api/config")
@@ -124,6 +155,7 @@ def create_app() -> FastAPI:
             "execution_type": settings.execution_mode,
             "environment": settings.app_env,
             "database_profile": settings.database_profile,
+            "execution_backend": settings.execution_backend,
             "supabase_url": settings.supabase_url,
             "supabase_publishable_key": settings.supabase_publishable_key,
             "fault_injection_enabled": settings.fault_injection_enabled,
@@ -137,7 +169,7 @@ def create_app() -> FastAPI:
                 "Real NVIDIA roles use hard-validated tools; no architecture benchmark is published."
                 if settings.execution_mode == "real_provider"
                 else "Planning and judging use the explicit deterministic mock mode.",
-                "Application deployment, public per-user quotas and durable hosted artifacts remain pending.",
+                "All business data is synthetic; predictions do not establish causal business impact.",
             ],
         }
 
@@ -155,11 +187,68 @@ def create_app() -> FastAPI:
             "row_counts": data["manifest"]["row_counts"],
         }
 
+    @app.get("/api/examples")
+    def examples() -> dict:
+        published = recorded_examples()
+        return {
+            "dataset": published["dataset"],
+            "runs": [
+                {
+                    key: run[key]
+                    for key in [
+                        "run_id",
+                        "title",
+                        "question",
+                        "status",
+                        "execution_type",
+                        "created_at",
+                        "is_example",
+                    ]
+                }
+                for run in published["runs"]
+            ],
+        }
+
+    @app.get("/api/examples/{rid}")
+    def example_detail(rid: UUID) -> dict:
+        run = recorded_run(str(rid))
+        if run is None:
+            raise HTTPException(404, "Recorded example not found")
+        return run
+
+    @app.get("/api/examples/{rid}/report")
+    def example_report(rid: UUID, format: str = "html") -> Response:
+        run = recorded_run(str(rid))
+        if run is None:
+            raise HTTPException(404, "Recorded example not found")
+        if format == "html":
+            body, media = html_report(run), "text/html"
+        elif format == "csv":
+            body, media = csv_report(run), "text/csv"
+        elif format == "json":
+            body, media = json.dumps(run), "application/json"
+        else:
+            raise HTTPException(422, "Choose html, csv or json")
+        return Response(
+            body,
+            media_type=media,
+            headers={
+                "Content-Disposition": f'attachment; filename="aegis-recorded-{rid}.{format}"',
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
     def create_run(
         body: RunRequest,
         user: Annotated[Identity, Depends(identity)],
         settings: Annotated[Settings, Depends(get_settings)],
     ) -> dict:
+        if settings.execution_backend == "vercel_workflow":
+            try:
+                Store(settings).ensure_hosted_schema()
+            except Exception:
+                raise HTTPException(503, "Hosted database setup is not ready") from None
         if settings.execution_mode == "real_provider" and not user.tester:
             raise HTTPException(
                 403,
@@ -208,7 +297,7 @@ def create_app() -> FastAPI:
     ) -> dict:
         result = await asyncio.to_thread(create_run, body, user, settings)
         data = result.pop("_dataset")
-        background(
+        await dispatch(
             settings,
             result["run_id"],
             Plan.model_validate(result["plan"]) if result["plan"] else None,
@@ -224,6 +313,8 @@ def create_app() -> FastAPI:
         return Store(settings).history(user.user_id)
 
     def owned(rid: UUID, user: Identity, settings: Settings) -> dict:
+        if settings.execution_backend == "vercel_workflow":
+            Store(settings).reconcile_lease(str(rid), user.user_id)
         run = Store(settings).get(str(rid), user.user_id)
         if not run:
             raise HTTPException(404, "Analysis not found")
@@ -254,6 +345,7 @@ def create_app() -> FastAPI:
     @app.get("/api/runs/{rid}/events")
     async def events(
         rid: UUID,
+        request: Request,
         user: Annotated[Identity, Depends(identity)],
         settings: Annotated[Settings, Depends(get_settings)],
         after: int = Query(default=0, ge=0),
@@ -263,7 +355,15 @@ def create_app() -> FastAPI:
 
         async def stream() -> AsyncIterator[str]:
             cursor = after
+            started = time.monotonic()
             for _ in range(1800):
+                if await request.is_disconnected():
+                    return
+                if (
+                    settings.execution_backend == "vercel_workflow"
+                    and time.monotonic() - started >= 20
+                ):
+                    return
                 rows = await asyncio.to_thread(store.events, str(rid), cursor)
                 for row in rows:
                     cursor = row["sequence"]
@@ -304,11 +404,19 @@ def create_app() -> FastAPI:
             raise HTTPException(403, "Live provider resume requires tester authorization")
         engine = Engine(settings, Store(settings))
         try:
-            plan, data = await asyncio.to_thread(engine.resume_payload, str(rid))
+            if settings.execution_backend == "vercel_workflow":
+                cached = await asyncio.to_thread(
+                    Store(settings).accepted_task, str(rid), "execution_plan"
+                )
+                if cached is None:
+                    raise ValueError("This earlier run cannot resume here; start a new analysis")
+                plan, data = Plan.model_validate(cached["plan"]), cached["dataset"]
+            else:
+                plan, data = await asyncio.to_thread(engine.resume_payload, str(rid))
             await asyncio.to_thread(Store(settings).claim_resume, str(rid), user.user_id)
         except (ValueError, AdmissionDenied) as exc:
             raise HTTPException(409, str(exc)) from exc
-        background(settings, str(rid), plan, data, True)
+        await dispatch(settings, str(rid), plan, data, True)
         return {"run_id": str(rid), "status": "queued", "resumed": True}
 
     @app.get("/api/runs/{rid}/report")
@@ -346,10 +454,19 @@ def create_app() -> FastAPI:
         aid: UUID,
         user: Annotated[Identity, Depends(identity)],
         settings: Annotated[Settings, Depends(get_settings)],
-    ) -> FileResponse:
+    ) -> Response:
         record = Store(settings).read_artifact(str(aid), user.user_id)
         if not record:
             raise HTTPException(404, "Artifact not found")
+        if isinstance(record[0], bytes):
+            return Response(
+                record[0],
+                media_type=record[1],
+                headers={
+                    "Content-Disposition": f'attachment; filename="{aid}.json"',
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
         return FileResponse(record[0], media_type=record[1], filename=f"{aid}.json")
 
     return app

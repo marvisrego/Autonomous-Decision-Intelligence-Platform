@@ -14,7 +14,15 @@ def track(
     metrics: dict,
     manifest: dict,
     model_path: Path | None = None,
+    *,
+    enabled: bool = True,
 ) -> dict:
+    if not enabled:
+        return {
+            "backend": "none",
+            "status": "not_executed",
+            "reason": "Optional experiment tracking is disabled in the hosted demo",
+        }
     try:
         import mlflow
     except ImportError:

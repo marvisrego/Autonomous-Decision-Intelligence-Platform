@@ -1,0 +1,66 @@
+name: Check Vercel runtime
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      APP_ENV: production
+      VERCEL: "1"
+      EXECUTION_MODE: mock
+      AEGIS_RUNTIME_PROFILE: cloud
+      SUPABASE_URL: https://example.supabase.co
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install locked runtime only
+        run: |
+          python -m pip install uv==0.13.10
+          uv sync --frozen --no-dev
+      - name: Build frontend and workflow manifest
+        run: |
+          npm run build
+          uv run --no-sync python -m vercel.workflow manifest
+      - name: Check public example, private access and package footprint
+        run: |
+          uv run --no-sync python - <<'PY'
+          import json, re, sysconfig
+          from pathlib import Path
+          from fastapi.testclient import TestClient
+          from app import app
+          from aegis.config import get_settings
+          settings = get_settings()
+          assert settings.app_env == 'production'
+          assert settings.execution_backend == 'vercel_workflow'
+          assert settings.artifact_backend == 'postgres'
+          with TestClient(app, client=('198.51.100.2',12345)) as client:
+              home = client.get('/')
+              assert home.status_code == 200
+              script = re.search(r'<script[^>]+src="(/assets/[^"]+)"', home.text)
+              assert script and client.get(script[1]).status_code == 200
+              examples = client.get('/api/examples')
+              assert examples.status_code == 200
+              data = examples.json()
+              assert len(data['runs']) > 0
+              rid = data['runs'][0]['run_id']
+              detail = client.get(f'/api/examples/{rid}').json()
+              assert detail['is_example'] and detail['status'] == 'completed'
+              assert client.get(f'/api/examples/{rid}/report').status_code == 200
+              assert client.post('/api/runs',json={'question':'Diagnose revenue changes'}).status_code == 401
+          packages = Path(sysconfig.get_paths()['purelib'])
+          size = sum(p.stat().st_size for p in packages.rglob('*') if p.is_file())
+          print(json.dumps({'linux_runtime_package_bytes':size,'forecast_fits':0,'provider_calls':0}))
+          assert size < 480_000_000, 'Runtime packages leave too little room below the standard Vercel Python limit'
+          PY

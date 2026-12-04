@@ -11,7 +11,7 @@ from psycopg.rows import dict_row
 from aegis.analytics import finite_values, revenue
 from aegis.config import Settings
 from aegis.contracts import Plan, Task
-from aegis.evaluation_policy import ExecutionPolicy
+from aegis.execution_policy import ExecutionPolicy
 from aegis.knowledge import Knowledge
 from aegis.predictive import customer_intelligence, forecasting
 from aegis.provider_usage import ProviderError
@@ -48,16 +48,28 @@ class Engine:
         self.store = store
         self.policy = policy or ExecutionPolicy()
 
-    def build(self, saver: PostgresSaver):
+    def build(
+        self,
+        saver: PostgresSaver,
+        *,
+        stepped: bool = False,
+        briefing: tuple[dict, dict] | None = None,
+    ):
         graph = StateGraph(State)
         graph.add_node("schedule", lambda state: {})
         graph.add_node("worker", self.worker)
-        graph.add_node("judge", self.judge)
+        graph.add_node(
+            "judge", self.judge if briefing is None else lambda state: self.judge(state, briefing)
+        )
         graph.add_edge(START, "schedule")
         graph.add_conditional_edges("schedule", self.dispatch)
         graph.add_edge("worker", "schedule")
         graph.add_edge("judge", END)
-        return graph.compile(checkpointer=saver)
+        return graph.compile(
+            checkpointer=saver,
+            interrupt_after=["worker"] if stepped else None,
+            interrupt_before=["judge"] if stepped else None,
+        )
 
     def dispatch(self, state: State):
         plan = Plan.model_validate(state["plan"])
@@ -235,7 +247,7 @@ class Engine:
                 return {"failures": {task.task_id: code}}
         return {"failures": {task.task_id: "RETRY_BUDGET_EXHAUSTED"}}
 
-    def judge(self, state: State) -> dict:
+    def judge(self, state: State, briefing: tuple[dict, dict] | None = None) -> dict:
         rid = state["run_id"]
         if self.store.cancelled(rid):
             status = "cancelled"
@@ -253,7 +265,9 @@ class Engine:
             run = self.store.get(rid)
             assert run is not None
             roles = RealRoles(self.settings, self.store)
-            if self.policy.semantic_judge:
+            if briefing is not None:
+                narrative, semantic_judge = briefing
+            elif self.policy.semantic_judge:
                 narrative, semantic_judge = roles.report_and_judge(
                     rid,
                     run["question"],
