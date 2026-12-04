@@ -43,7 +43,7 @@ cdn = true
 exclude = true
 
 [[tool.vercel.workflows]]
-entrypoint = "aegis.workflows:wf"
+entrypoint = "workflow_entry:wf"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
