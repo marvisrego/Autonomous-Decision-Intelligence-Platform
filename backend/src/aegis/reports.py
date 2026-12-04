@@ -18,6 +18,12 @@ def html_report(run: dict) -> str:
             "<p><strong>Recorded example.</strong> This is a previously executed synthetic-data analysis, not a newly trained or live result.</p>"
         )
     briefing = result.get("report")
+    if (result.get("judge") or {}).get("decision") == "EVIDENCE_ONLY":
+        parts.append(
+            "<h2>Verified tool results</h2><p>The automated briefing could not be "
+            "validated. The results below passed the tool checks; no unreviewed "
+            "narrative or recommendations are included.</p>"
+        )
     if (
         briefing
         and (result.get("judge") or {}).get("decision") == "PASS"

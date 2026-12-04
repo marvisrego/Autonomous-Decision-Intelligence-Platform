@@ -4,6 +4,34 @@ AegisAI turns questions about a synthetic retail business into evidence-backed b
 
 The console opens a recorded workflow that anyone can explore and download without starting a model call. Visitors can also ask their own live questions about revenue, customers or internal knowledge without an account. The browser keeps a private guest session for viewing the resulting analysis. Guest access is limited to two runs per browser session and eight across the site per UTC day; guest runs do not fit forecasts. Approved Supabase testers retain access to the full workflow.
 
+## What data is available?
+
+NovaMart is a fictional retailer. Its versioned Supabase PostgreSQL dataset covers **2022–2025** in the **United Arab Emirates (AE), Saudi Arabia (SA), and United Kingdom (GB)**. Revenue comparisons use the dataset cutoff of **31 December 2025**, not today's date, and are reported in AED using synthetic exchange rates.
+
+| Area | What's in the database |
+| --- | --- |
+| Sales and returns | 6,000 orders, 13,745 line items, 5,774 payments, and 582 return records. Includes order status, quantities, prices, discounts, refunds, tax and shipping fields. |
+| Products and fulfilment | 200 products across Electronics, Home & Living, Fashion, Wellness, and Outdoors. Includes supplier, warehouse, inventory movement, and shipment records. |
+| Customers | 1,000 fictional customers, plus shopping sessions, support tickets, product reviews, and purchase history. Customer outputs are predicted inactivity risk, not observed churn. |
+| Market context | Country calendars, currency rates, campaign schedules, and business targets. |
+| Internal knowledge | Fictional guides covering net revenue, customer inactivity, forecast interpretation, and evidence standards. PostgreSQL stores the canonical text; Qdrant helps retrieve relevant passages. |
+
+The database is broader than the agent's supported workflows. Guest prompts can ask about **revenue, retention, and internal definitions**. Inventory, fulfilment, and campaign records in the catalog do not imply that the agent supports arbitrary SQL or dedicated stock, shipping, or marketing analysis.
+
+## Prompts to try
+
+Open the [live demo](https://autonomous-decision-intelligence-pl.vercel.app/) and paste one of these into **Ask a business question**. No account is required for these guest prompts.
+
+| What to test | Prompt |
+| --- | --- |
+| Revenue and category breakdown | Which countries and product categories contributed most to the change in net merchandise revenue over the latest 90 days compared with the prior 90 days? |
+| Country filter | How did net merchandise revenue in Saudi Arabia change between the latest two 90-day periods, and which categories contributed most? |
+| Customer scoring | Which UAE customers should we prioritize for retention based on inactivity risk? Explain what the score means and its limitations. |
+| Knowledge and citations | How do NovaMart's revenue rules treat discounts, refunds, tax, and shipping? Cite the internal definition. |
+| Out-of-scope handling | Who won the 2018 FIFA World Cup? The agent should steer you back to supported NovaMart questions. |
+
+To inspect a forecast without fitting a model, open **Run history → Recorded examples → Complete analyst workflow**. This recording includes a 30-day revenue forecast alongside revenue, customer, and knowledge results. New forecast fits are not available to guests.
+
 ## Agent architecture
 
 This is the hosted live-provider path. Vercel Workflows runs the durable phases, while LangGraph decides which tools are ready, runs independent tasks in parallel and finalizes the run.
@@ -41,7 +69,7 @@ flowchart TD
     OUT --> UI
 ```
 
-In hosted live mode, LangGraph pauses before `judge` while the durable workflow drafts and reviews the briefing. It then resumes `judge` with the reviewed result. If mandatory evidence is missing or the final review fails, no validated briefing is published. Checkpoints and accepted artifacts let retries reuse successful work instead of repeating it.
+In hosted live mode, LangGraph pauses before `judge` while the durable workflow drafts and reviews the briefing. It then resumes `judge` with the reviewed result. If mandatory evidence is missing, no briefing is published. If the briefing cannot be validated, the run is marked partial and the checked tool results remain viewable and downloadable without unreviewed prose. Checkpoints and accepted artifacts let retries reuse successful work instead of repeating it.
 
 ### Which model does what?
 
@@ -62,12 +90,6 @@ These are the NVIDIA models used for the recorded live-provider setup; model IDs
 - **Knowledge retrieval** combines dense and sparse search with reranking and links the briefing to internal synthetic definitions and policies.
 
 The chat models coordinate work and explain evidence. They do not generate the forecast, calculate customer scores, or override deterministic checks. Everything is built around synthetic data; the outputs do not establish business impact or causality.
-
-### Example questions
-
-- Why did net revenue change over the past 90 days?
-- Forecast sales for the next 30 days and identify customers who may become inactive.
-- How is net merchandise revenue defined, and how are refunds and tax treated?
 
 ## Deploy on Vercel
 

@@ -53,7 +53,7 @@ class Engine:
         saver: PostgresSaver,
         *,
         stepped: bool = False,
-        briefing: tuple[dict, dict] | None = None,
+        briefing: tuple[dict | None, dict] | None = None,
     ):
         graph = StateGraph(State)
         graph.add_node("schedule", lambda state: {})
@@ -247,7 +247,7 @@ class Engine:
                 return {"failures": {task.task_id: code}}
         return {"failures": {task.task_id: "RETRY_BUDGET_EXHAUSTED"}}
 
-    def judge(self, state: State, briefing: tuple[dict, dict] | None = None) -> dict:
+    def judge(self, state: State, briefing: tuple[dict | None, dict] | None = None) -> dict:
         rid = state["run_id"]
         if self.store.cancelled(rid):
             status = "cancelled"
@@ -284,7 +284,10 @@ class Engine:
                     "judge_type": "hard_checks_only",
                     "llm_judge_executed": False,
                 }
-            if semantic_judge["decision"] != "PASS":
+            if semantic_judge["decision"] == "EVIDENCE_ONLY":
+                status = "partial"
+                narrative = None
+            elif semantic_judge["decision"] != "PASS":
                 status = "failed"
                 narrative = None
             self.store.emit(
@@ -312,7 +315,11 @@ class Engine:
                 else "Deterministic mock planning and judging. SQL, statistics and model training execute against the configured PostgreSQL. Live model and retrieval roles require explicit real_provider mode."
             ],
         }
-        self.store.status(rid, status, result)
+        error = (semantic_judge or {}).get("reason_code")
+        if error:
+            self.store.status(rid, status, result, error=error)
+        else:
+            self.store.status(rid, status, result)
         self.store.emit(
             rid,
             "run_finished",
@@ -320,6 +327,7 @@ class Engine:
                 "status": status,
                 "accepted_tasks": list(state["results"]),
                 "failed_tasks": state["failures"],
+                **({"code": error} if error else {}),
             },
         )
         return {}
