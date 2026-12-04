@@ -1,5 +1,6 @@
 import asyncio
 import json
+import secrets
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -18,6 +19,7 @@ from aegis.contracts import Plan, RunRequest, Task
 from aegis.database import active_dataset, connection
 from aegis.engine import Engine
 from aegis.examples import recorded_examples, recorded_run
+from aegis.guest import COOKIE, DAILY_SESSION_LIMIT, OWNER_PREFIX, SESSION_SECONDS, guest_owner
 from aegis.providers import ClarificationRequired, MockPlanner
 from aegis.reports import csv_report, html_report
 from aegis.store import AdmissionDenied, Store
@@ -26,6 +28,10 @@ from aegis.store import AdmissionDenied, Store
 class Identity(BaseModel):
     user_id: str
     tester: bool = False
+
+    @property
+    def guest(self) -> bool:
+        return self.user_id.startswith(OWNER_PREFIX)
 
 
 async def identity(
@@ -39,6 +45,12 @@ async def identity(
     ):
         return Identity(user_id="local-owner", tester=True)
     token = request.headers.get("authorization", "")
+    if settings.guest_runs_available and not token:
+        owner = getattr(request.state, "guest_owner", None) or guest_owner(
+            request.cookies.get(COOKIE, "")
+        )
+        if owner:
+            return Identity(user_id=owner)
     if (
         not token.startswith("Bearer ")
         or not settings.supabase_url
@@ -60,6 +72,24 @@ async def identity(
         )
     except (httpx.HTTPError, ValueError, KeyError) as exc:
         raise HTTPException(401, "Session verification unavailable") from exc
+
+
+def prepare_guest_session(
+    request: Request,
+    response: Response,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> None:
+    if not settings.guest_runs_available or "authorization" in request.headers:
+        return
+    if request.headers.get("sec-fetch-site") not in {None, "none", "same-origin"}:
+        raise HTTPException(403, "Submit guest questions from the AegisAI console")
+    if guest_owner(request.cookies.get(COOKIE, "")):
+        return
+    token = secrets.token_urlsafe(32)
+    request.state.guest_owner = guest_owner(token)
+    response.set_cookie(
+        COOKIE, token, max_age=SESSION_SECONDS, secure=True, httponly=True, samesite="strict"
+    )
 
 
 def create_app() -> FastAPI:
@@ -150,7 +180,10 @@ def create_app() -> FastAPI:
         }
 
     @app.get("/api/config")
-    def public_config(settings: Annotated[Settings, Depends(get_settings)]) -> dict:
+    def public_config(
+        request: Request, response: Response, settings: Annotated[Settings, Depends(get_settings)]
+    ) -> dict:
+        response.headers["Cache-Control"] = "private, no-store"
         return {
             "execution_type": settings.execution_mode,
             "environment": settings.app_env,
@@ -159,6 +192,10 @@ def create_app() -> FastAPI:
             "supabase_url": settings.supabase_url,
             "supabase_publishable_key": settings.supabase_publishable_key,
             "fault_injection_enabled": settings.fault_injection_enabled,
+            "guest_runs_enabled": settings.guest_runs_available,
+            "guest_session_active": settings.guest_runs_available
+            and guest_owner(request.cookies.get(COOKIE, "")) is not None,
+            "guest_daily_limit": DAILY_SESSION_LIMIT,
             "capabilities": ["revenue", "forecast", "customers"]
             + (
                 ["research"]
@@ -249,10 +286,10 @@ def create_app() -> FastAPI:
                 Store(settings).ensure_hosted_schema()
             except Exception:
                 raise HTTPException(503, "Hosted database setup is not ready") from None
-        if settings.execution_mode == "real_provider" and not user.tester:
+        if settings.execution_mode == "real_provider" and not (user.tester or user.guest):
             raise HTTPException(
                 403,
-                "Live provider execution requires the tester allowlist until public quotas are verified",
+                "Use the guest console or sign in with an approved tester account",
             )
         if body.fault != "none" and (not user.tester or not settings.fault_injection_enabled):
             raise HTTPException(
@@ -289,7 +326,7 @@ def create_app() -> FastAPI:
             "_dataset": data,
         }
 
-    @app.post("/api/runs", status_code=202)
+    @app.post("/api/runs", status_code=202, dependencies=[Depends(prepare_guest_session)])
     async def submit(
         body: RunRequest,
         user: Annotated[Identity, Depends(identity)],

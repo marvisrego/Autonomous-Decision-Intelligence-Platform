@@ -2,7 +2,7 @@
 
 AegisAI turns questions about a synthetic retail business into evidence-backed briefings. FastAPI serves a React console; LangGraph schedules revenue analysis, forecasting, customer scoring and knowledge retrieval. Reports link back to SQL results and source citations.
 
-The console opens a recorded workflow that anyone can explore and download without starting a model call. Recordings are labeled; new live-provider runs require an approved Supabase tester.
+The console opens a recorded workflow that anyone can explore and download without starting a model call. Visitors can also ask their own live questions about revenue, customers or internal knowledge without an account. The browser keeps a private guest session for viewing the resulting analysis. Guest access is limited to two runs per browser session and eight across the site per UTC day; guest runs do not fit forecasts. Approved Supabase testers retain access to the full workflow.
 
 ## Agent architecture
 
@@ -76,8 +76,10 @@ The chat models coordinate work and explain evidence. They do not generate the f
 3. Add the variables from [.env.example](.env.example) to the intended Vercel environment. Set the Supabase project URL and publishable key for sign-in. Supply three restricted Postgres URLs: read-only business queries, application state and LangGraph checkpoints. Use direct or session-mode connections for the application (which uses session advisory locks), not the transaction pooler. Use only the intended hosted origin if you set `ALLOWED_ORIGINS`; frontend and API normally share an origin.
 4. For live model execution, set `EXECUTION_MODE=real_provider` and fill the NVIDIA role model IDs and full endpoint URLs. Knowledge retrieval also needs the existing Qdrant collection and matching NVIDIA embedding/reranking configuration. Set `app_metadata.aegis_tester` to boolean `true` on the approved Supabase Auth user through a trusted admin interface. Do not place provider or database keys in frontend build variables. The default provider limit is 30 requests/minute and 20 calls per run.
 
+The Vercel configuration enables guest runs with `PUBLIC_GUEST_RUNS_ENABLED=true`. This only takes effect in production with the durable workflow backend and real-provider execution. It uses the existing database schema and does not require new Supabase users.
+
 ## Verify
 
-Open the hosted console anonymously, inspect a recording and download its report. An anonymous `POST /api/runs` should return 401. Check `/health/live` for process liveness and `/health/ready` for database/schema readiness. With an approved tester, verify a non-forecast revenue run reaches completion and produces a downloadable report. The repository's build check covers packaging and the public API; it does not prove hosted workflow delivery.
+Open the hosted console anonymously, inspect a recording and download its report. Check `/health/live` for process liveness and `/health/ready` for database/schema readiness. Submit a revenue-only question without signing in, follow its progress and download the report. A second browser without the guest cookie must not be able to read that run. The repository's build check covers packaging and the public API; it does not prove hosted workflow delivery.
 
 For a local recordings-only preview, use Node 24 and Python 3.12: run `uv sync --frozen --no-dev`, `npm run build`, then `uv run uvicorn app:app`. The preview does not require provider keys; starting new runs requires a configured database.

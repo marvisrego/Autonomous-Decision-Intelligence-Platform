@@ -17,6 +17,7 @@ from aegis.config import Settings
 from aegis.contracts import Plan, Task
 from aegis.database import connection, dataset_version
 from aegis.engine import Engine, State
+from aegis.guest import OWNER_PREFIX
 from aegis.provider_usage import ProviderError
 from aegis.providers import ClarificationRequired, MockPlanner
 from aegis.real_roles import RealRoles, SemanticJudge, evidence_summary
@@ -67,6 +68,7 @@ class HostedEngine:
             return "done"
         if run["execution_type"] != self.settings.execution_mode:
             raise ProviderError("EXECUTION_MODE_MISMATCH")
+        guest = run["user_id"].startswith(OWNER_PREFIX)
         if run["cancel_requested"]:
             self.store.status(rid, "cancelled")
             self.store.emit(rid, "run_finished", {"status": "cancelled"})
@@ -82,6 +84,8 @@ class HostedEngine:
                     if self.settings.execution_mode == "real_provider"
                     else MockPlanner().plan(run["question"])
                 )
+                if guest and any(task.capability == "forecast" for task in plan.tasks):
+                    raise ProviderError("GUEST_FORECAST_UNAVAILABLE")
                 if run["fault"] == "optional_research" and not any(
                     t.capability == "research" for t in plan.tasks
                 ):
@@ -104,6 +108,8 @@ class HostedEngine:
         if cached is None:
             raise ProviderError("HOSTED_PLAN_UNAVAILABLE")
         plan = Plan.model_validate(cached["plan"])
+        if guest and any(task.capability == "forecast" for task in plan.tasks):
+            raise ProviderError("GUEST_FORECAST_UNAVAILABLE")
         data = cached["dataset"]
         if phase == "tools":
             return self._tools(rid, plan, data)
