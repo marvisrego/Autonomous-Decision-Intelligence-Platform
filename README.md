@@ -4,6 +4,71 @@ AegisAI turns questions about a synthetic retail business into evidence-backed b
 
 The console opens a recorded workflow that anyone can explore and download without starting a model call. Recordings are labeled; new live-provider runs require an approved Supabase tester.
 
+## Agent architecture
+
+This is the hosted live-provider path. Vercel Workflows runs the durable phases, while LangGraph decides which tools are ready, runs independent tasks in parallel and finalizes the run.
+
+```mermaid
+flowchart TD
+    UI["React console"] -->|"Question"| API["FastAPI: authenticate and queue"]
+    API --> WF["Vercel Workflow: durable phases"]
+    WF --> C["Classify intent · Nemotron Bolt E4B"]
+    C -->|"Supported"| P["Build a typed plan · Nemotron Super VL"]
+    C -->|"Unsupported"| ASK["Ask for a supported question"]
+
+    subgraph LG["LangGraph execution"]
+        P --> S["schedule: dispatch ready tasks"]
+        S -->|"Send"| W["worker: run selected tools"]
+        W --> R["Revenue<br/>Super VL SQL + PostgreSQL"]
+        W --> F["Forecast<br/>statsmodels + scikit-learn"]
+        W --> U["Customer retention<br/>RFM + scikit-learn"]
+        W --> K["Knowledge<br/>Embed 1B + Qdrant + Rerank 8B"]
+        R --> V["Check outputs and save accepted evidence"]
+        F --> V
+        U --> V
+        K --> V
+        V -->|"Check for remaining tasks"| S
+        S -->|"Required evidence missing"| J["judge: finalize the run"]
+    end
+
+    V -.-> DB[("PostgreSQL: checkpoints and evidence")]
+    S -->|"Ready to report"| D["Draft from accepted evidence<br/>Nemotron Lightning"]
+    D --> H["Check figures, task references and citations"]
+    H --> Q["Review whether the report answers the question<br/>Nemotron Super VL"]
+    Q -->|"One revision if available"| D
+    Q -->|"Final verdict"| J
+    J --> OUT["Run status and available evidence, charts and report"]
+    OUT --> UI
+```
+
+In hosted live mode, LangGraph pauses before `judge` while the durable workflow drafts and reviews the briefing. It then resumes `judge` with the reviewed result. If mandatory evidence is missing or the final review fails, no validated briefing is published. Checkpoints and accepted artifacts let retries reuse successful work instead of repeating it.
+
+### Which model does what?
+
+These are the NVIDIA models used for the recorded live-provider setup; model IDs are configurable.
+
+| Stage | Model | Responsibility |
+| --- | --- | --- |
+| Intent classification | `nvidia/nemotron-3.5-bolt-e4b` | Identifies which of the four capabilities the question needs. |
+| Planning, revenue SQL and final review | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Builds the task plan, proposes a bounded read-only revenue query, and reviews the briefing against the evidence and question. |
+| Briefing draft | `nvidia/nemotron-3.5-lightning-30b-a3b` | Drafts the narrative with references to accepted results. The application inserts numerical values from evidence rather than asking the model to calculate them. |
+| Knowledge search | `nvidia/nemotron-3.5-embed-1b` and `nvidia/nemotron-3.5-rerank-8b` | Embeds the question for hybrid retrieval in Qdrant, then reranks candidate passages. Citations resolve to canonical text in PostgreSQL. |
+
+### What the tools compute
+
+- **Revenue diagnostics** compare two 90-day windows and show which countries or categories contributed to the change. PostgreSQL runs the query under read-only access after SQLGlot and application checks.
+- **Revenue forecasting** compares naïve and seasonal naïve baselines, exponential smoothing and a lagged random forest. It selects a method on rolling validation windows and reports held-out error for the requested 30-, 60- or 90-day horizon.
+- **Customer retention** summarizes recency, frequency and monetary value (RFM), and compares logistic regression and a random forest against an inactivity baseline. The scores flag likely inactivity; they do not measure retention uplift.
+- **Knowledge retrieval** combines dense and sparse search with reranking and links the briefing to internal synthetic definitions and policies.
+
+The chat models coordinate work and explain evidence. They do not generate the forecast, calculate customer scores, or override deterministic checks. Everything is built around synthetic data; the outputs do not establish business impact or causality.
+
+### Example questions
+
+- Why did net revenue change over the past 90 days?
+- Forecast sales for the next 30 days and identify customers who may become inactive.
+- How is net merchandise revenue defined, and how are refunds and tax treated?
+
 ## Deploy on Vercel
 
 1. Import the repository from the **repository root** (not `frontend/`). Use the FastAPI preset, Python 3.12 and Node 24. The production branch is `main`; connect it only after the verified runtime commit reaches it. The build uses `uv.lock` for Python and runs `npm run build` for the frontend. Enable Fluid compute and automatic exposure of Vercel System Environment Variables. The checked-in configuration selects Singapore (`sin1`), near the existing database.
