@@ -2,7 +2,7 @@
 
 AegisAI turns questions about a synthetic retail business into evidence-backed briefings. FastAPI serves a React console; LangGraph schedules revenue analysis, forecasting, customer scoring and knowledge retrieval. Reports link back to SQL results and source citations.
 
-Visitors can ask live questions about revenue, customers or internal knowledge without an account or a daily guest run cap. The browser keeps a private guest session for viewing its analyses. Open **Data & prompt guide** to learn what synthetic data and questions are available, or type **hi** for a quick reply. Neither starts an analysis workflow. Select **Watch recorded demo** to explore and download a previous workflow without starting a model call. Guest runs do not fit forecasts; approved Supabase testers retain access to the full workflow.
+Visitors can ask live questions about revenue, customers or internal knowledge without an account or a daily guest run cap. The browser keeps a private guest session for viewing its analyses. Select **Help me get started** for a walkthrough, or type **“How can I test this app?”** in the question box. Use **Ask the guide** to send any other onboarding question instead of running an analysis. Select **Watch recorded demo** to explore and download a previous workflow without starting a model call. Guest runs do not fit forecasts; approved Supabase testers retain access to the full workflow.
 
 ## What data is available?
 

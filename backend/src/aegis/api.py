@@ -12,7 +12,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from aegis.config import Settings, get_settings
 from aegis.contracts import Plan, RunRequest, Task
@@ -29,13 +29,14 @@ from aegis.store import AdmissionDenied, Store
 GUIDE_CATALOG = (
     "NovaMart is a fictional retailer. Its synthetic database contains orders and line items, "
     "products and categories, customer purchase histories, payments, discounts, returns and refunds. "
-    "Try asking: Why has revenue declined over the past 90 days? "
-    "Which customers should we prioritize for retention?"
+    'Supported example prompts: "Why has revenue declined over the past 90 days?" '
+    'and "Which customers should we prioritize for retention?"'
 )
 
 
 class GuideRequest(BaseModel):
     mode: Literal["greeting", "guide"]
+    question: str = Field(default="", max_length=2000)
 
 
 class Identity(BaseModel):
@@ -249,11 +250,19 @@ def create_app() -> FastAPI:
             "You are AegisAI. Reply with a warm, one-sentence greeting and invite the visitor "
             "to use the Data & prompt guide. Do not perform an analysis."
             if greeting
-            else "You are the AegisAI onboarding guide. In plain text, briefly explain the data "
-            "and include the example questions below. Do not invent data, results or capabilities. "
+            else "You are the AegisAI onboarding guide. Assume the visitor has never used this app. "
+            "Answer their question directly and briefly in plain text. If they ask how to start or "
+            "test it, tell them to paste the exact prompt “Why has revenue declined over the past 90 days?” "
+            "into the question box and select Run analysis. Do not substitute a different prompt. "
+            "For a no-run walkthrough, suggest Watch recorded demo. "
+            "The demo uses built-in synthetic data, so no uploads are needed. "
+            "If they ask about data, describe the relevant data and suggest example prompts. "
+            "If asked for actual results, suggest running an analysis instead of guessing. "
+            "Do not invent data, results, capabilities, or UI controls. "
             + GUIDE_CATALOG
             + (
-                " Live forecasts are not available to guests; use Watch recorded demo instead."
+                " Guests can run supported analyses without signing in. "
+                "Live forecasts are not available to guests; use Watch recorded demo instead."
                 if guest
                 else ""
             )
@@ -263,6 +272,8 @@ def create_app() -> FastAPI:
                 "reply": "Hi! Try the Data & prompt guide to get started."
                 if greeting
                 else GUIDE_CATALOG
+                + " Enter an example in the question box and select Run analysis, "
+                "or select Watch recorded demo to explore an existing result."
             }
         try:
             reply = NvidiaChat(settings, ProviderUsage(settings)).complete(
@@ -272,9 +283,8 @@ def create_app() -> FastAPI:
                     {"role": "system", "content": scope},
                     {
                         "role": "user",
-                        "content": "Hello!"
-                        if greeting
-                        else "What data and example prompts can I try?",
+                        "content": body.question.strip()
+                        or ("Hello!" if greeting else "What data and example prompts can I try?"),
                     },
                 ],
                 reasoning="off",
