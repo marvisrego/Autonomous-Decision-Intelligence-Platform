@@ -87,6 +87,23 @@ async def identity(
         raise HTTPException(401, "Session verification unavailable") from exc
 
 
+def check_guest_origin(request: Request) -> None:
+    if request.headers.get("sec-fetch-site") not in {None, "none", "same-origin"}:
+        raise HTTPException(403, "Submit guest questions from the AegisAI console")
+
+
+async def guide_access(
+    request: Request, settings: Annotated[Settings, Depends(get_settings)]
+) -> bool:
+    if settings.guest_runs_available and "authorization" not in request.headers:
+        check_guest_origin(request)
+        return True
+    user = await identity(request, settings)
+    if settings.execution_mode == "real_provider" and not user.tester:
+        raise HTTPException(403, "Use the guest console or an approved tester account")
+    return False
+
+
 def prepare_guest_session(
     request: Request,
     response: Response,
@@ -94,8 +111,7 @@ def prepare_guest_session(
 ) -> None:
     if not settings.guest_runs_available or "authorization" in request.headers:
         return
-    if request.headers.get("sec-fetch-site") not in {None, "none", "same-origin"}:
-        raise HTTPException(403, "Submit guest questions from the AegisAI console")
+    check_guest_origin(request)
     if guest_owner(request.cookies.get(COOKIE, "")):
         return
     token = secrets.token_urlsafe(32)
@@ -222,14 +238,12 @@ def create_app() -> FastAPI:
             ],
         }
 
-    @app.post("/api/guide", dependencies=[Depends(prepare_guest_session)])
+    @app.post("/api/guide")
     def guide(
         body: GuideRequest,
-        user: Annotated[Identity, Depends(identity)],
+        guest: Annotated[bool, Depends(guide_access)],
         settings: Annotated[Settings, Depends(get_settings)],
     ) -> dict:
-        if settings.execution_mode == "real_provider" and not (user.tester or user.guest):
-            raise HTTPException(403, "Use the guest console or an approved tester account")
         greeting = body.mode == "greeting"
         scope = (
             "You are AegisAI. Reply with a warm, one-sentence greeting and invite the visitor "
@@ -240,7 +254,7 @@ def create_app() -> FastAPI:
             + GUIDE_CATALOG
             + (
                 " Live forecasts are not available to guests; use Watch recorded demo instead."
-                if user.guest
+                if guest
                 else ""
             )
         )
