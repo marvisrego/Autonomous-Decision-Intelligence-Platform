@@ -86,7 +86,7 @@ These are the NVIDIA models used for the recorded live-provider setup; model IDs
 
 - **Revenue diagnostics** compare two 90-day windows and show which countries or categories contributed to the change. PostgreSQL runs the query under read-only access after SQLGlot and application checks.
 - **Revenue forecasting** compares naïve and seasonal naïve baselines, exponential smoothing and a lagged random forest. It selects a method on rolling validation windows and reports held-out error for the requested 30-, 60- or 90-day horizon.
-- **Customer retention** summarizes recency, frequency and monetary value (RFM), and compares logistic regression and a random forest against an inactivity baseline. The scores flag likely inactivity; they do not measure retention uplift.
+- **Customer retention** summarizes recency, frequency and monetary value (RFM), and compares logistic regression and a random forest against an inactivity baseline. It separates highest predicted inactivity risk from retention priority (risk × historical purchase value). Customer briefings use these calculated rankings and undergo the same review; customer-only CSVs export the priority rows. The scores do not measure retention uplift.
 - **Knowledge retrieval** combines dense and sparse search with reranking and links the briefing to internal synthetic definitions and policies.
 
 The chat models coordinate work and explain evidence. They do not generate the forecast, calculate customer scores, or override deterministic checks. Everything is built around synthetic data; the outputs do not establish business impact or causality.

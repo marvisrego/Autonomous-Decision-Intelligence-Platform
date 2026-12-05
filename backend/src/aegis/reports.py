@@ -65,9 +65,22 @@ def html_report(run: dict) -> str:
 
 
 def csv_report(run: dict) -> str:
-    rows = (run.get("result") or {}).get("results", {}).get("revenue", {}).get("contributions", [])
+    results = (run.get("result") or {}).get("results", {})
+    rows = results.get("revenue", {}).get("contributions", [])
+    fields = ["country", "category", "current", "previous", "delta"]
+    if not rows and results.get("customers"):
+        rows = results["customers"].get("top_customers", [])
+        fields = [
+            "customer_id",
+            "country_code",
+            "recency",
+            "frequency",
+            "monetary",
+            "inactivity_probability",
+            "priority",
+        ]
     out = io.StringIO()
-    writer = csv.DictWriter(out, fieldnames=["country", "category", "current", "previous", "delta"])
+    writer = csv.DictWriter(out, fieldnames=fields, extrasaction="ignore")
     writer.writeheader()
     writer.writerows(rows)
     return out.getvalue()
