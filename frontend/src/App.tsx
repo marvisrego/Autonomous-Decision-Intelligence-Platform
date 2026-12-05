@@ -150,27 +150,6 @@ type Research = {
 const money = (n: number) =>
   new Intl.NumberFormat("en-AE", { maximumFractionDigits: 0 }).format(n);
 const active = (status: string) => ["queued", "running"].includes(status);
-const examples = [
-  {
-    number: "01",
-    title: "Investigate revenue",
-    label: "DIAGNOSTIC",
-    question: "Why has revenue declined over the past 90 days?",
-  },
-  {
-    number: "02",
-    title: "Look ahead",
-    label: "PREDICTIVE",
-    question: "Forecast sales for the next 30 days.",
-  },
-  {
-    number: "03",
-    title: "Prioritize retention",
-    label: "CUSTOMER INTELLIGENCE",
-    question: "Which customers should we prioritize for retention?",
-  },
-];
-
 const greetingOnly = /^(?:(?:hi|hello|hey)(?: there| aegis(?:ai)?)?|good (?:morning|afternoon|evening))[.!?,\s]*$/i;
 const helpQuestions = [
   /^(?:help(?: me)?|(?:can you )?help me get started|can you guide me|getting started|what can i ask(?: here)?|what can (?:you|i) do(?: here| with (?:this(?: app)?|aegisai))?)[.!?\s]*$/i,
@@ -180,6 +159,14 @@ const helpQuestions = [
   /^what (?:is|does) (?:this|this app|aegisai)(?: do)?[.!?\s]*$/i,
   /^what (?:(?:kind|type|kinds|types) of )?(?:data|questions|prompts) (?:is available|are available|(?:can|should) i (?:ask|try|use|test)|do you have)(?: here| in (?:this app|the database))?[.!?\s]*$/i,
 ];
+
+type View = "workspace" | "guide" | "recorded-demo" | "history" | "data" | "evaluation";
+
+function currentView(): View {
+  const hash = window.location.hash.slice(1);
+  if (hash === "guide" || hash === "recorded-demo" || hash === "history" || hash === "data" || hash === "evaluation") return hash;
+  return "workspace";
+}
 
 function Loading({ children }: { children?: string }) {
   return (
@@ -195,20 +182,29 @@ export default function App() {
   const [dataset, setDataset] = useState<Dataset | null>(null);
   const [history, setHistory] = useState<Run[]>([]);
   const [recorded, setRecorded] = useState<Run[]>([]);
-  const [run, setRun] = useState<Run | null>(null);
+  const [chatRun, setRun] = useState<Run | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
   const [streamEpoch, setStreamEpoch] = useState(0);
-  const [events, setEvents] = useState<Event[]>([]);
+  const [chatEvents, setEvents] = useState<Event[]>([]);
   const [question, setQuestion] = useState("");
   const [fault, setFault] = useState("none");
-  const [view, setView] = useState("workspace");
+  const [view, setView] = useState(currentView);
   const [tab, setTab] = useState("findings");
   const [busy, setBusy] = useState(false);
   const [guideBusy, setGuideBusy] = useState(false);
   const [guideReply, setGuideReply] = useState("");
   const [guideError, setGuideError] = useState("");
-  const [guideMode, setGuideMode] = useState(false);
-  const [demoBusy, setDemoBusy] = useState(false);
+  const [guideQuestion, setGuideQuestion] = useState("");
+  const [onboarding, setOnboarding] = useState<{ reply?: string; error?: string }>({});
+  const [guideRetry, setGuideRetry] = useState(0);
+  const [demoRun, setDemoRun] = useState<Run | null>(null);
+  const [selectedDemo, setSelectedDemo] = useState<string | null>(null);
+  const [demoError, setDemoError] = useState("");
+  const [demoRetry, setDemoRetry] = useState(0);
+  const demoId = selectedDemo ?? recorded[0]?.run_id;
+  const isDemo = view === "recorded-demo";
+  const run = isDemo ? (demoRun?.run_id === demoId ? demoRun : null) : chatRun;
+  const events = isDemo ? run?.events ?? [] : chatEvents;
   const [runAction, setRunAction] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [error, setError] = useState("");
@@ -223,8 +219,36 @@ export default function App() {
   const guestMode = Boolean(config?.guest_runs_enabled && !session);
   const isGreeting = greetingOnly.test(question.trim());
   const helpQuestion = question.trim().replace(/^(?:hi|hello|hey)[,!]?\s+/i, "");
-  const sendsToGuide = guideMode || isGreeting || helpQuestions.some((pattern) => pattern.test(helpQuestion));
+  const sendsToGuide = isGreeting || helpQuestions.some((pattern) => pattern.test(helpQuestion));
   const queryRef = useRef<HTMLTextAreaElement>(null);
+  const guideExchangeRef = useRef<HTMLElement>(null);
+  const navigate = (next: View) => {
+    const hash = next === "workspace" ? "" : "#" + next;
+    if (window.location.hash !== hash) {
+      window.history.pushState(null, "", window.location.pathname + window.location.search + hash);
+    }
+    setView(next);
+    if (next === "recorded-demo") setTab("findings");
+    window.scrollTo(0, 0);
+  };
+  const backToChat = () => {
+    navigate("workspace");
+    window.requestAnimationFrame(() => queryRef.current?.focus());
+  };
+  useEffect(() => {
+    const syncView = () => setView(currentView());
+    window.addEventListener("hashchange", syncView);
+    window.addEventListener("popstate", syncView);
+    return () => {
+      window.removeEventListener("hashchange", syncView);
+      window.removeEventListener("popstate", syncView);
+    };
+  }, []);
+  useEffect(() => {
+    if (view === "workspace" && guideBusy) {
+      guideExchangeRef.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [view, guideBusy]);
   const client = useMemo(
     () =>
       config?.supabase_url && config.supabase_publishable_key
@@ -337,18 +361,6 @@ export default function App() {
     let cursor = 0;
     setEvents([]);
     setError("");
-    if (recorded.some((item) => item.run_id === runId)) {
-      void request<Run>(`/api/examples/${runId}`, { signal: abort.signal })
-        .then((detail) => {
-          if (abort.signal.aborted) return;
-          setRun(detail);
-          setEvents(detail.events || []);
-        })
-        .catch((e) => {
-          if (!abort.signal.aborted) setError((e as Error).message);
-        });
-      return () => abort.abort();
-    }
     const watch = async () => {
       let retries = 0;
       while (!abort.signal.aborted && retries < 4) {
@@ -421,7 +433,7 @@ export default function App() {
     };
     void watch();
     return () => abort.abort();
-  }, [runId, headers, request, refresh, streamEpoch, recorded]);
+  }, [runId, headers, request, refresh, streamEpoch]);
 
   const askGuide = async (mode: "greeting" | "guide", message = "") => {
     if (!config || guideBusy) return;
@@ -429,6 +441,7 @@ export default function App() {
       setLoginOpen(true);
       return;
     }
+    setGuideQuestion(message);
     setGuideBusy(true);
     setGuideError("");
     setGuideReply("");
@@ -438,6 +451,7 @@ export default function App() {
         body: JSON.stringify({ mode, question: message }),
       });
       setGuideReply(response.reply);
+      setQuestion((draft) => draft.trim() === message ? "" : draft);
     } catch (e) {
       setGuideError((e as Error).message);
     } finally {
@@ -449,7 +463,7 @@ export default function App() {
       await askGuide(isGreeting ? "greeting" : "guide", question.trim());
       return;
     }
-    if (!config || question.trim().length < 10 || running || demoBusy) return;
+    if (!config || question.trim().length < 10 || running) return;
     if (config.environment === "production" && !session && !guestMode) {
       setLoginOpen(true);
       return;
@@ -469,7 +483,7 @@ export default function App() {
         created_at: new Date().toISOString(),
       });
       setRunId(created.run_id);
-      setView("workspace");
+      setQuestion((draft) => draft === question ? "" : draft);
       setTab("findings");
     } catch (e) {
       setError((e as Error).message);
@@ -478,18 +492,18 @@ export default function App() {
     }
   };
   const download = async (format: string) => {
-    if (!runId || runAction) return;
+    if (!run || runAction) return;
     setRunAction(format);
     try {
       const response = await fetch(
-        `/api/${run?.is_example ? "examples" : "runs"}/${runId}/report?format=${format}`,
+        `/api/${run.is_example ? "examples" : "runs"}/${run.run_id}/report?format=${format}`,
         { headers: headers() },
       );
       if (!response.ok) throw Error("Report is not available yet");
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
       link.href = url;
-      link.download = `aegis-${run?.is_example ? "recorded-" : ""}${runId}.${format}`;
+      link.download = `aegis-${run.is_example ? "recorded-" : ""}${run.run_id}.${format}`;
       link.click();
       URL.revokeObjectURL(url);
     } catch (e) {
@@ -517,25 +531,52 @@ export default function App() {
     if (runId !== id) setRun(null);
     setRunId(id);
     setStreamEpoch((value) => value + 1);
-    setView("workspace");
+    navigate("workspace");
     setTab("findings");
   };
-  const openDemo = async () => {
-    setDemoBusy(true);
-    setError("");
-    try {
-      const data = await request<{ runs: Run[] }>("/api/examples");
-      if (!data.runs.length) throw Error("No recorded demo is available.");
-      setRecorded(data.runs);
-      choose(data.runs[0].run_id);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setDemoBusy(false);
-    }
-  };
+  useEffect(() => {
+    if (view !== "guide" || !config) return;
+    const abort = new AbortController();
+    setOnboarding({});
+    request<{ reply: string }>("/api/guide", {
+      method: "POST",
+      body: JSON.stringify({ mode: "guide" }),
+      signal: abort.signal,
+    }).then(
+      (data) => { if (!abort.signal.aborted) setOnboarding({ reply: data.reply }); },
+      (e: Error) => { if (!abort.signal.aborted) setOnboarding({ error: e.message }); },
+    );
+    return () => abort.abort();
+  }, [view, config, request, guideRetry]);
+
+  useEffect(() => {
+    if (!isDemo || demoId) return;
+    const abort = new AbortController();
+    setDemoError("");
+    request<{ runs: Run[] }>("/api/examples", { signal: abort.signal }).then(
+      (data) => {
+        if (abort.signal.aborted) return;
+        if (data.runs.length) setRecorded(data.runs);
+        else setDemoError("No recorded demo is available.");
+      },
+      (e: Error) => { if (!abort.signal.aborted) setDemoError(e.message); },
+    );
+    return () => abort.abort();
+  }, [isDemo, demoId, request, demoRetry]);
+
+  useEffect(() => {
+    if (!isDemo || !demoId) return;
+    const abort = new AbortController();
+    setDemoError("");
+    request<Run>("/api/examples/" + demoId, { signal: abort.signal }).then(
+      (data) => { if (!abort.signal.aborted) setDemoRun(data); },
+      (e: Error) => { if (!abort.signal.aborted) setDemoError(e.message); },
+    );
+    return () => abort.abort();
+  }, [isDemo, demoId, request, demoRetry]);
   const results = run?.result?.results;
-  const running = busy || Boolean(run && active(run.status));
+  const running = busy || Boolean(chatRun && active(chatRun.status));
+  const latestActivity = events.at(-1);
   const plannedTasks =
     run?.result?.plan.tasks ||
     events.filter((e) => e.event_type === "run_started").at(-1)?.payload.plan
@@ -636,14 +677,14 @@ export default function App() {
   });
 
   return (
-    <div className="shell">
+    <div className={view === "workspace" ? "shell chat-shell" : "shell"}>
       <aside className="sidebar">
         <a
           className="brand"
           href="#"
           onClick={(e) => {
             e.preventDefault();
-            setView("workspace");
+            navigate("workspace");
           }}
           aria-label="AegisAI workspace"
         >
@@ -667,8 +708,9 @@ export default function App() {
           ].map(([key, icon, text]) => (
             <button
               className={view === key ? "nav-item selected" : "nav-item"}
+              aria-current={view === key ? "page" : undefined}
               key={key}
-              onClick={() => setView(key)}
+              onClick={() => navigate(key as View)}
             >
               <span aria-hidden="true">{icon}</span>
               {text}
@@ -696,7 +738,7 @@ export default function App() {
           <p>Fictional business. Real computation.</p>
         </div>
       </aside>
-      <main>
+      <main className={view === "workspace" ? "chat-main" : undefined}>
         <header className="topbar">
           <div className="breadcrumbs">
             NovaMart <span>/</span>{" "}
@@ -706,7 +748,7 @@ export default function App() {
                 ? "Data catalog"
                 : view === "history"
                   ? "Run history"
-                  : "Evaluation"}
+                  : view === "guide" ? "Getting started" : isDemo ? "Recorded demo" : "Evaluation"}
           </div>
           <div className="top-actions">
             <span className="local-label">
@@ -721,7 +763,7 @@ export default function App() {
             >
               {theme === "dark" ? "☀" : "☾"}
             </button>
-            {client ? (
+            {client && (session || !config?.guest_runs_enabled) && (
               <button
                 className="small-button"
                 disabled={authBusy}
@@ -740,21 +782,17 @@ export default function App() {
                     setRun(null);
                     setRunId(null);
                     setEvents([]);
-                    setView("workspace");
+                    navigate("workspace");
                     setTab("findings");
                   }).catch((e) => setError((e as Error).message)).finally(() => setAuthBusy(false));
                 }}
               >
-                {session ? (authBusy ? <Loading>Signing out…</Loading> : "Sign out") : guestMode ? "Tester sign-in" : "Sign in"}
+                {session ? (authBusy ? <Loading>Signing out…</Loading> : "Sign out") : "Sign in"}
               </button>
-            ) : (
-              <span className="avatar" title="Local development owner">
-                MR
-              </span>
             )}
           </div>
         </header>
-        <div className="content">
+        <div className={view === "workspace" ? "content chat-content" : "content"}>
           {error && (
             <div className="error-banner" role="alert">
               <span>{error}</span>
@@ -768,150 +806,60 @@ export default function App() {
               </button>
             </div>
           )}
-          {view === "workspace" && (
+          {view === "guide" && (
+            <section className="standalone-view">
+              <h1>Getting started</h1>
+              <p className="muted">Explore NovaMart's synthetic retail data without uploading anything.</p>
+              <div className="guide-reply" aria-live="polite">
+                {onboarding.reply ? <p>{onboarding.reply}</p> : onboarding.error ? (
+                  <>
+                    <p role="alert">{onboarding.error}</p>
+                    <button className="small-button" onClick={() => setGuideRetry((n) => n + 1)}>Retry guide</button>
+                  </>
+                ) : <Loading>Preparing your guide…</Loading>}
+              </div>
+              <button className="primary-button" onClick={backToChat}>Back to chat</button>
+            </section>
+          )}
+          {(view === "workspace" || isDemo) && (
             <>
-              <section className="intro">
-                <div className="eyebrow">
-                  <span className="accent-line" /> ANALYSIS STUDIO{" "}
-                  <span className="version-tag">
-                    V0.1 /{" "}
-                    {config?.execution_backend === "vercel_workflow"
-                      ? "VERCEL MODE"
-                      : "LOCAL"}
-                  </span>
-                </div>
-                <h1>
-                  Better questions.
-                  <br />
-                  <span>Evidence-backed decisions.</span>
-                </h1>
-                <p>
-                  Explore performance, anticipate demand and understand your
-                  customers.
-                  <br className="desktop-break" /> Follow every step from source
-                  data to validated findings.
-                </p>
-              </section>
-              <section className="guide-reply" aria-label="AegisAI guide">
-                <strong>Data &amp; prompt guide</strong>
-                <p>New here? I can show you what’s in the synthetic retail dataset, suggest a question, or help you try your first analysis.</p>
-                <div className="onboarding-actions">
-                  <button className="small-button" disabled={!config || guideBusy} onClick={() => void askGuide("guide", "How can I test this app?")}>
-                    Help me get started
-                  </button>
-                  <button className="small-button" disabled={demoBusy || running} onClick={() => void openDemo()}>
-                    {demoBusy ? <Loading>Opening demo…</Loading> : "Watch recorded demo"}
-                  </button>
-                </div>
-                <div aria-live="polite">
-                  {guideBusy ? <p><Loading>Preparing a reply…</Loading></p> : (guideError || guideReply) && <p>{guideError || guideReply}</p>}
-                </div>
-              </section>
-              <section
-                className="composer"
-                aria-label="Ask a business question"
-              >
-                <div className="composer-label">
-                  <span>◈</span> WHAT WOULD YOU LIKE TO UNDERSTAND?
-                  <span className="mock-label">
-                    {config?.execution_type === "mock"
-                      ? "DETERMINISTIC MOCK PLANNER"
-                      : "PROVIDER PLANNER"}
-                  </span>
-                </div>
-                <textarea
-                  ref={queryRef}
-                  aria-label="Business question"
-                  placeholder={guideMode ? "What data is available? How do I try the app?" : "Why has revenue declined, and what should we focus on next?"}
-                  value={question}
-                  maxLength={2000}
-                  onChange={(e) => setQuestion(e.target.value)}
-                  onKeyDown={(e) => {
-                    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                      e.preventDefault();
-                      void submit();
-                    }
-                  }}
-                />
-                <div className="composer-footer">
-                  <span className="context-chip">
-                    ▦ NovaMart retail ·{" "}
-                    {dataset
-                      ? `${money(dataset.row_counts.orders)} orders`
-                      : connection === "Connecting" ? <Loading>Loading data…</Loading> : "Data not connected"}
-                  </span>
-                  <div className="run-controls">
-                    <button
-                      className="small-button guide-mode"
-                      aria-pressed={guideMode}
-                      onClick={() => {
-                        setGuideMode((previous) => !previous);
-                        queryRef.current?.focus();
-                      }}
-                    >
-                      Ask the guide
-                    </button>
-                      {config?.fault_injection_enabled && !guestMode && !sendsToGuide && (
-                      <select
-                        aria-label="Controlled fault"
-                        value={fault}
-                        onChange={(e) => setFault(e.target.value)}
-                      >
-                        <option value="none">No injected fault</option>
-                        <option value="analytics_once">
-                          Analytics timeout once
-                        </option>
-                        <option value="analytics_permanent">
-                          Analytics permanent failure
-                        </option>
-                        <option value="optional_research">
-                          Optional knowledge failure
-                        </option>
+              <div className={isDemo ? "standalone-view demo-view" : "chat-transcript"}>
+                {isDemo ? (
+                  <>
+                    <button className="small-button" onClick={backToChat}>Back to chat</button>
+                    <h1>Recorded demo</h1>
+                    <p className="muted">Explore a previous workflow without starting a new run.</p>
+                    {recorded.length > 1 && (
+                      <select aria-label="Recorded workflow" value={demoId} onChange={(e) => {
+                        setSelectedDemo(e.target.value);
+                        setTab("findings");
+                      }}>
+                        {recorded.map((item) => <option key={item.run_id} value={item.run_id}>{item.title || item.question}</option>)}
                       </select>
                     )}
-                    <span className="shortcut">Ctrl ↵</span>
-                    <button
-                      className="primary-button"
-                      disabled={!config || (sendsToGuide ? !question.trim() || guideBusy : question.trim().length < 10 || running || demoBusy)}
-                      onClick={() => void submit()}
-                    >
-                      {sendsToGuide ? (guideBusy ? <Loading>Sending…</Loading> : "Send to guide") : running ? <Loading>Analysis running…</Loading> : "Run analysis"}{" "}
-                      <span>↗</span>
-                    </button>
-                  </div>
-                </div>
-                {guestMode && (
-                  <p className="guest-note">
-                    No sign-in required. Live forecasts aren’t available to guests;
-                    see a forecast in the recorded demo.
-                  </p>
+                    {demoError ? (
+                      <div className="error-banner" role="alert">
+                        {demoError}
+                        <button onClick={() => setDemoRetry((n) => n + 1)}>Retry demo</button>
+                      </div>
+                    ) : !run && <div className="empty"><Loading>Opening recorded demo…</Loading></div>}
+                  </>
+                ) : (
+                  <>
+                    <div className="workspace-tools">
+                      <button className="small-button" onClick={() => navigate("guide")}>Help me get started</button>
+                      <button className="small-button" onClick={() => navigate("recorded-demo")}>Watch recorded demo</button>
+                    </div>
+                    {!chatRun && !runId && !guideQuestion && (
+                      <section className="chat-welcome">
+                        <h1>What would you like to explore?</h1>
+                        <p className="muted">Ask about NovaMart's synthetic retail data, or get help finding your first question.</p>
+                      </section>
+                    )}
+                    {runId && !run && !error && <div className="empty"><Loading>Loading analysis…</Loading></div>}
+                  </>
                 )}
-              </section>
-              {runId && !run && !error && (
-                <div className="empty"><Loading>Loading analysis…</Loading></div>
-              )}
-              {!run && !runId && (
-                <section className="example-grid">
-                  {examples.filter((item) => !guestMode || item.number !== "02").map((item) => (
-                    <button
-                      className="example-card"
-                      key={item.number}
-                      onClick={() => {
-                        setQuestion(item.question);
-                        setGuideMode(false);
-                        queryRef.current?.focus();
-                      }}
-                    >
-                      <span className="example-number">{item.number}</span>
-                      <span className="card-label">{item.label}</span>
-                      <strong>{item.title}</strong>
-                      <p>{item.question}</p>
-                      <span className="example-arrow">↗</span>
-                    </button>
-                  ))}
-                </section>
-              )}
-              {run && (
+                {run && (
                 <section className="analysis" aria-live="polite">
                   <div className="section-heading">
                     <div>
@@ -924,7 +872,7 @@ export default function App() {
                       <span className={`status ${run.status}`}>
                         {run.status}
                       </span>
-                      {!guestMode && (run.status === "interrupted" ||
+                      {!run.is_example && !guestMode && (run.status === "interrupted" ||
                         (run.status === "failed" &&
                           !run.result?.review &&
                           run.result?.failures.workflow &&
@@ -981,6 +929,18 @@ export default function App() {
                         : " Sources: local PostgreSQL."}
                     </span>
                   </div>
+                  {active(run.status) && (
+                    <div className="current-activity">
+                      <Loading>{latestActivity ? "Analysis in progress" : "Waiting for execution…"}</Loading>
+                      {latestActivity && (
+                        <span>
+                          {latestActivity.event_type.replaceAll("_", " ")}
+                          {latestActivity.payload.task_id ? " · " + latestActivity.payload.task_id : ""}
+                          {typeof latestActivity.payload.role === "string" ? " · " + latestActivity.payload.role : ""}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <div className="tabs" role="tablist">
                     {[
                       ["findings", "Findings"],
@@ -1032,7 +992,7 @@ export default function App() {
                         ))
                       ) : (
                         <p className="muted">
-                          Waiting for durable execution events…
+                          {active(run.status) ? <Loading>Waiting for execution events…</Loading> : "No events were recorded."}
                         </p>
                       )}
                     </div>
@@ -1144,34 +1104,83 @@ export default function App() {
                   )}
                 </section>
               )}
-              <section className="data-strip">
-                <div>
-                  <span className="strip-icon">▦</span>
-                  <span>
-                    <strong>One connected business</strong>
-                    <small>PostgreSQL · versioned synthetic data</small>
+                {!isDemo && guideQuestion && (
+                  <section ref={guideExchangeRef} className="chat-exchange" aria-label="Guide conversation">
+                    <p className="chat-question">{guideQuestion}</p>
+                    <div className="guide-reply" aria-live="polite">
+                      <strong>AegisAI</strong>
+                      {guideBusy ? <p><Loading>Preparing a reply…</Loading></p> : <p>{guideError || guideReply}</p>}
+                    </div>
+                  </section>
+                )}
+              </div>
+              {!isDemo && (
+              <section
+                className="composer"
+                aria-label="Ask a business question"
+              >
+                <div className="composer-label">
+                  <span>◈</span> WHAT WOULD YOU LIKE TO UNDERSTAND?
+                </div>
+                <textarea
+                  ref={queryRef}
+                  aria-label="Business question"
+                  placeholder="Ask about the data or run an analysis…"
+                  value={question}
+                  maxLength={2000}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      void submit();
+                    }
+                  }}
+                />
+                <div className="composer-footer">
+                  <span className="context-chip">
+                    ▦ NovaMart retail ·{" "}
+                    {dataset
+                      ? `${money(dataset.row_counts.orders)} orders`
+                      : connection === "Connecting" ? <Loading>Loading data…</Loading> : "Data not connected"}
                   </span>
+                  <div className="run-controls">
+                    {config?.fault_injection_enabled && !guestMode && !sendsToGuide && (
+                      <select
+                        aria-label="Controlled fault"
+                        value={fault}
+                        onChange={(e) => setFault(e.target.value)}
+                      >
+                        <option value="none">No injected fault</option>
+                        <option value="analytics_once">
+                          Analytics timeout once
+                        </option>
+                        <option value="analytics_permanent">
+                          Analytics permanent failure
+                        </option>
+                        <option value="optional_research">
+                          Optional knowledge failure
+                        </option>
+                      </select>
+                    )}
+                    <span className="shortcut">Ctrl ↵</span>
+                    <button
+                      className="primary-button"
+                      disabled={!config || (sendsToGuide ? !question.trim() || guideBusy : question.trim().length < 10 || running)}
+                      onClick={() => void submit()}
+                    >
+                      {sendsToGuide ? (guideBusy ? <Loading>Sending…</Loading> : "Send to guide") : running ? <Loading>Analysis running…</Loading> : "Run analysis"}{" "}
+                      <span>↗</span>
+                    </button>
+                  </div>
                 </div>
-                <div>
-                  <strong>
-                    {dataset ? money(dataset.row_counts.customers) : "—"}
-                  </strong>
-                  <small>CUSTOMERS</small>
-                </div>
-                <div>
-                  <strong>
-                    {dataset ? money(dataset.row_counts.products) : "—"}
-                  </strong>
-                  <small>PRODUCTS</small>
-                </div>
-                <div>
-                  <strong>
-                    {dataset ? money(dataset.row_counts.orders) : "—"}
-                  </strong>
-                  <small>ORDERS</small>
-                </div>
-                <button onClick={() => setView("data")}>Explore data ↗</button>
+                {guestMode && (
+                  <p className="guest-note">
+                    No sign-in required. Live forecasts aren’t available to guests;
+                    see a forecast in the recorded demo.
+                  </p>
+                )}
               </section>
+              )}
             </>
           )}
           {view === "history" && (
@@ -1181,30 +1190,6 @@ export default function App() {
               <p className="muted">
                 Durable run records from the connected database.
               </p>
-              {recorded.length > 0 && (
-                <section
-                  className="recorded-examples"
-                  aria-label="Recorded examples"
-                >
-                  <h2>Recorded examples</h2>
-                  <p className="muted">
-                    Inspect real, previously executed analyses. No sign-in or
-                    new model calls are needed.
-                  </p>
-                  <div className="recorded-list">
-                    {recorded.map((item) => (
-                      <button
-                        className="small-button"
-                        key={item.run_id}
-                        onClick={() => choose(item.run_id)}
-                      >
-                        {item.title || item.question}
-                        <span className="tiny-badge">RECORDED</span>
-                      </button>
-                    ))}
-                  </div>
-                </section>
-              )}
               <div className="history-list">
                 {connection === "Connecting" && !history.length ? (
                   <div className="empty"><Loading>Loading run history…</Loading></div>
@@ -1291,20 +1276,20 @@ export default function App() {
                 </p>
                 <button
                   className="small-button"
-                  onClick={() => setView("history")}
+                  onClick={() => navigate("history")}
                 >
                   Inspect completed analyses ↗
                 </button>
               </div>
             </section>
           )}
-          <footer>
+          {view !== "workspace" && <footer>
             <span>AEGISAI / NOVAMART</span>
             <span>
               Synthetic data · Transparent methods · Validated evidence
             </span>
             <span>DEV 0.1</span>
-          </footer>
+          </footer>}
         </div>
       </main>
       {loginOpen && (

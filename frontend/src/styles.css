@@ -331,11 +331,89 @@ h1 > span {
   color: var(--muted);
   margin: 0;
 }
-.onboarding-actions {
+.workspace-tools {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 12px;
+}
+.chat-shell {
+  height: 100dvh;
+  min-height: 0;
+}
+.chat-main {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.chat-main .topbar {
+  flex: none;
+}
+.chat-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  width: 100%;
+  padding-top: 0;
+}
+.chat-transcript {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 0;
+}
+.chat-welcome {
+  margin: clamp(16px, 8dvh, 96px) auto 12px;
+  max-width: 620px;
+  text-align: center;
+}
+.chat-welcome h1 {
+  font-size: clamp(26px, 4vw, 48px);
+}
+.chat-content .composer {
+  flex: none;
+  margin: 0 0 max(12px, env(safe-area-inset-bottom));
+}
+.chat-content .composer textarea {
+  min-height: 68px;
+  max-height: 27dvh;
+}
+.chat-question {
+  width: fit-content;
+  max-width: 90%;
+  margin-left: auto;
+  padding: 10px 14px;
+  border-radius: 12px 12px 0 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.chat-exchange,
+.standalone-view > .guide-reply {
+  margin-bottom: 18px;
+}
+.standalone-view > .guide-reply {
+  max-width: 720px;
+  padding: 20px;
+}
+.demo-view > select {
+  max-width: 100%;
+  padding: 8px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.current-activity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  color: var(--accent);
+  font-size: 12px;
+  padding: 12px 0;
+}
+.current-activity > span + span {
+  color: var(--muted);
 }
 .guide-reply {
   margin-top: 24px;
@@ -350,10 +428,6 @@ h1 > span {
   color: var(--muted);
   line-height: 1.6;
   white-space: pre-wrap;
-}
-.guide-mode[aria-pressed="true"] {
-  color: var(--accent);
-  border-color: var(--accent);
 }
 .loading-status {
   display: inline-flex;
@@ -1154,6 +1228,16 @@ pre {
   .shell {
     display: block;
   }
+  .chat-shell {
+    display: flex;
+    flex-direction: column;
+  }
+  .chat-shell .sidebar {
+    flex: none;
+  }
+  .chat-main {
+    flex: 1;
+  }
   main {
     margin: 0;
     width: 100%;
@@ -1170,6 +1254,9 @@ pre {
   }
   .content {
     padding: 30px 24px 0;
+  }
+  .chat-content {
+    padding-top: 0;
   }
   h1 {
     font-size: 38px;
