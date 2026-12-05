@@ -4,7 +4,7 @@ import secrets
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
@@ -19,10 +19,23 @@ from aegis.contracts import Plan, RunRequest, Task
 from aegis.database import active_dataset, connection
 from aegis.engine import Engine
 from aegis.examples import recorded_examples, recorded_run
-from aegis.guest import COOKIE, DAILY_SESSION_LIMIT, OWNER_PREFIX, SESSION_SECONDS, guest_owner
+from aegis.guest import COOKIE, OWNER_PREFIX, SESSION_SECONDS, guest_owner
+from aegis.nvidia import NvidiaChat
+from aegis.provider_usage import ProviderBudgetExceeded, ProviderError, ProviderUsage
 from aegis.providers import ClarificationRequired, MockPlanner
 from aegis.reports import csv_report, html_report
 from aegis.store import AdmissionDenied, Store
+
+GUIDE_CATALOG = (
+    "NovaMart is a fictional retailer. Its synthetic database contains orders and line items, "
+    "products and categories, customer purchase histories, payments, discounts, returns and refunds. "
+    "Try asking: Why has revenue declined over the past 90 days? "
+    "Which customers should we prioritize for retention?"
+)
+
+
+class GuideRequest(BaseModel):
+    mode: Literal["greeting", "guide"]
 
 
 class Identity(BaseModel):
@@ -195,7 +208,6 @@ def create_app() -> FastAPI:
             "guest_runs_enabled": settings.guest_runs_available,
             "guest_session_active": settings.guest_runs_available
             and guest_owner(request.cookies.get(COOKIE, "")) is not None,
-            "guest_daily_limit": DAILY_SESSION_LIMIT,
             "capabilities": ["revenue", "forecast", "customers"]
             + (
                 ["research"]
@@ -210,11 +222,59 @@ def create_app() -> FastAPI:
             ],
         }
 
-    @app.get("/api/dataset")
-    def dataset(
+    @app.post("/api/guide", dependencies=[Depends(prepare_guest_session)])
+    def guide(
+        body: GuideRequest,
         user: Annotated[Identity, Depends(identity)],
         settings: Annotated[Settings, Depends(get_settings)],
     ) -> dict:
+        if settings.execution_mode == "real_provider" and not (user.tester or user.guest):
+            raise HTTPException(403, "Use the guest console or an approved tester account")
+        greeting = body.mode == "greeting"
+        scope = (
+            "You are AegisAI. Reply with a warm, one-sentence greeting and invite the visitor "
+            "to use the Data & prompt guide. Do not perform an analysis."
+            if greeting
+            else "You are the AegisAI onboarding guide. In plain text, briefly explain the data "
+            "and include the example questions below. Do not invent data, results or capabilities. "
+            + GUIDE_CATALOG
+            + (
+                " Live forecasts are not available to guests; use Watch recorded demo instead."
+                if user.guest
+                else ""
+            )
+        )
+        if settings.execution_mode == "mock":
+            return {
+                "reply": "Hi! Try the Data & prompt guide to get started."
+                if greeting
+                else GUIDE_CATALOG
+            }
+        try:
+            reply = NvidiaChat(settings, ProviderUsage(settings)).complete(
+                None,
+                "guide",
+                [
+                    {"role": "system", "content": scope},
+                    {
+                        "role": "user",
+                        "content": "Hello!"
+                        if greeting
+                        else "What data and example prompts can I try?",
+                    },
+                ],
+                reasoning="off",
+                max_tokens=80 if greeting else 400,
+            )
+        except ProviderBudgetExceeded as exc:
+            raise HTTPException(429, "The guide is busy. Try again in a minute.") from exc
+        except ProviderError as exc:
+            raise HTTPException(
+                503, "The guide is unavailable right now. Try again shortly."
+            ) from exc
+        return {"reply": reply.content.strip()}
+
+    def dataset_summary(settings: Settings) -> dict:
         data = active_dataset(settings)
         return {
             "dataset_version": data["dataset_version"],
@@ -223,6 +283,15 @@ def create_app() -> FastAPI:
             "synthetic": True,
             "row_counts": data["manifest"]["row_counts"],
         }
+
+    @app.get("/api/dataset")
+    async def dataset(
+        request: Request,
+        settings: Annotated[Settings, Depends(get_settings)],
+    ) -> dict:
+        if not settings.guest_runs_available or "authorization" in request.headers:
+            await identity(request, settings)
+        return await asyncio.to_thread(dataset_summary, settings)
 
     @app.get("/api/examples")
     def examples() -> dict:

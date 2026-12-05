@@ -2,7 +2,7 @@
 
 AegisAI turns questions about a synthetic retail business into evidence-backed briefings. FastAPI serves a React console; LangGraph schedules revenue analysis, forecasting, customer scoring and knowledge retrieval. Reports link back to SQL results and source citations.
 
-The console opens a recorded workflow that anyone can explore and download without starting a model call. Visitors can also ask their own live questions about revenue, customers or internal knowledge without an account. The browser keeps a private guest session for viewing the resulting analysis. Guest access is limited to two runs per browser session and eight across the site per UTC day; guest runs do not fit forecasts. Approved Supabase testers retain access to the full workflow.
+Visitors can ask live questions about revenue, customers or internal knowledge without an account or a daily guest run cap. The browser keeps a private guest session for viewing its analyses. Open **Data & prompt guide** to learn what synthetic data and questions are available, or type **hi** for a quick reply. Neither starts an analysis workflow. Select **Watch recorded demo** to explore and download a previous workflow without starting a model call. Guest runs do not fit forecasts; approved Supabase testers retain access to the full workflow.
 
 ## What data is available?
 
@@ -30,7 +30,7 @@ Open the [live demo](https://autonomous-decision-intelligence-pl.vercel.app/) an
 | Knowledge and citations | How do NovaMart's revenue rules treat discounts, refunds, tax, and shipping? Cite the internal definition. |
 | Out-of-scope handling | Who won the 2018 FIFA World Cup? The agent should steer you back to supported NovaMart questions. |
 
-To inspect a forecast without fitting a model, open **Run history → Recorded examples → Complete analyst workflow**. This recording includes a 30-day revenue forecast alongside revenue, customer, and knowledge results. New forecast fits are not available to guests.
+To inspect a forecast without fitting a model, select **Watch recorded demo**. This recording includes a 30-day revenue forecast alongside revenue, customer, and knowledge results. New forecast fits are not available to guests.
 
 ## Agent architecture
 

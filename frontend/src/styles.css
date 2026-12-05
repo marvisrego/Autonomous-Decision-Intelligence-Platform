@@ -331,6 +331,26 @@ h1 > span {
   color: var(--muted);
   margin: 0;
 }
+.onboarding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
+}
+.guide-reply {
+  margin-top: 12px;
+  padding: 14px 18px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-inline-start: 2px solid var(--accent);
+  border-radius: 6px;
+}
+.guide-reply p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
 .composer {
   border: 1px solid #d5ad7359;
   background: var(--panel);

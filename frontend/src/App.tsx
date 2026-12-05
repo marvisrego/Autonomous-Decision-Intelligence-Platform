@@ -28,7 +28,6 @@ type Config = {
   fault_injection_enabled: boolean;
   guest_runs_enabled?: boolean;
   guest_session_active?: boolean;
-  guest_daily_limit?: number;
   limitations: string[];
 };
 type Dataset = {
@@ -172,6 +171,8 @@ const examples = [
   },
 ];
 
+const greetingOnly = /^(?:(?:hi|hello|hey)(?: there| aegis(?:ai)?)?|good (?:morning|afternoon|evening))[.!?,\s]*$/i;
+
 export default function App() {
   const [config, setConfig] = useState<Config | null>(null);
   const [dataset, setDataset] = useState<Dataset | null>(null);
@@ -186,6 +187,10 @@ export default function App() {
   const [view, setView] = useState("workspace");
   const [tab, setTab] = useState("findings");
   const [busy, setBusy] = useState(false);
+  const [guideBusy, setGuideBusy] = useState(false);
+  const [guideReply, setGuideReply] = useState("");
+  const [guideError, setGuideError] = useState("");
+  const [demoBusy, setDemoBusy] = useState(false);
   const [error, setError] = useState("");
   const [connection, setConnection] = useState("Connecting");
   const [theme, setTheme] = useState(
@@ -196,6 +201,7 @@ export default function App() {
   const [password, setPassword] = useState("");
   const [loginOpen, setLoginOpen] = useState(false);
   const guestMode = Boolean(config?.guest_runs_enabled && !session);
+  const isGreeting = greetingOnly.test(question.trim());
   const queryRef = useRef<HTMLTextAreaElement>(null);
   const client = useMemo(
     () =>
@@ -280,26 +286,21 @@ export default function App() {
   }, [config, session, refresh]);
 
   useEffect(() => {
-    if (!config) return;
+    if (!config || config.environment !== "production" || session || config.guest_session_active) return;
+    setConnection(guestMode ? "Guest access" : "Sign-in required");
+    if (!guestMode) return;
     const abort = new AbortController();
-    void request<{ dataset: Dataset; runs: Run[] }>("/api/examples", {
+    void request<Dataset>("/api/dataset", {
       signal: abort.signal,
     })
       .then((data) => {
-        if (abort.signal.aborted) return;
-        setRecorded(data.runs);
-        if (config.environment === "production" && !session) {
-          setDataset(data.dataset);
-          setConnection(config.guest_runs_enabled ? "Guest access" : "Recorded demo");
-          if (data.runs[0])
-            setRunId((previous) => previous || data.runs[0].run_id);
-        }
+        if (!abort.signal.aborted) setDataset(data);
       })
       .catch(() => {
-        /* Existing/private deployments can omit published examples. */
+        if (!abort.signal.aborted) setConnection("Dataset unavailable");
       });
     return () => abort.abort();
-  }, [config, request, session]);
+  }, [config, guestMode, request, session]);
 
   useEffect(() => {
     if (!runId) return;
@@ -393,9 +394,34 @@ export default function App() {
     return () => abort.abort();
   }, [runId, headers, request, refresh, streamEpoch, recorded]);
 
+  const askGuide = async (mode: "greeting" | "guide") => {
+    if (!config || guideBusy) return;
+    if (config.environment === "production" && !session && !guestMode) {
+      setLoginOpen(true);
+      return;
+    }
+    setGuideBusy(true);
+    setGuideError("");
+    setGuideReply("");
+    try {
+      const response = await request<{ reply: string }>("/api/guide", {
+        method: "POST",
+        body: JSON.stringify({ mode }),
+      });
+      setGuideReply(response.reply);
+    } catch (e) {
+      setGuideError((e as Error).message);
+    } finally {
+      setGuideBusy(false);
+    }
+  };
   const submit = async () => {
-    if (question.trim().length < 10 || busy) return;
-    if (config?.environment === "production" && !session && !guestMode) {
+    if (isGreeting) {
+      await askGuide("greeting");
+      return;
+    }
+    if (!config || question.trim().length < 10 || running || demoBusy) return;
+    if (config.environment === "production" && !session && !guestMode) {
       setLoginOpen(true);
       return;
     }
@@ -441,10 +467,25 @@ export default function App() {
     }
   };
   const choose = (id: string) => {
+    if (runId !== id) setRun(null);
     setRunId(id);
     setStreamEpoch((value) => value + 1);
     setView("workspace");
     setTab("findings");
+  };
+  const openDemo = async () => {
+    setDemoBusy(true);
+    setError("");
+    try {
+      const data = await request<{ runs: Run[] }>("/api/examples");
+      if (!data.runs.length) throw Error("No recorded demo is available.");
+      setRecorded(data.runs);
+      choose(data.runs[0].run_id);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setDemoBusy(false);
+    }
   };
   const results = run?.result?.results;
   const running = busy || Boolean(run && active(run.status));
@@ -648,7 +689,7 @@ export default function App() {
                     }
                     setHistory([]);
                     setRun(null);
-                    setRunId(recorded[0]?.run_id || null);
+                    setRunId(null);
                     setEvents([]);
                     setView("workspace");
                     setTab("findings");
@@ -702,6 +743,20 @@ export default function App() {
                   data to validated findings.
                 </p>
               </section>
+              <div className="onboarding-actions">
+                <button className="small-button" disabled={!config || guideBusy} onClick={() => void askGuide("guide")}>
+                  Data &amp; prompt guide
+                </button>
+                <button className="small-button" disabled={demoBusy || running} onClick={() => void openDemo()}>
+                  {demoBusy ? "Opening demo…" : "Watch recorded demo"}
+                </button>
+              </div>
+              {(guideBusy || guideReply || guideError) && (
+                <section className="guide-reply" aria-label="AegisAI guide" aria-live="polite">
+                  <strong>AegisAI guide</strong>
+                  <p>{guideBusy ? "Preparing a reply…" : guideError || guideReply}</p>
+                </section>
+              )}
               <section
                 className="composer"
                 aria-label="Ask a business question"
@@ -757,28 +812,24 @@ export default function App() {
                     <span className="shortcut">Ctrl ↵</span>
                     <button
                       className="primary-button"
-                      disabled={
-                        question.trim().length < 10 || running || !dataset
-                      }
+                    disabled={!config || (isGreeting ? guideBusy : question.trim().length < 10 || running || demoBusy)}
                       onClick={() => void submit()}
                     >
-                      {running ? "Analysis running…" : "Run analysis"}{" "}
+                      {isGreeting ? "Send greeting" : running ? "Analysis running…" : "Run analysis"}{" "}
                       <span>↗</span>
                     </button>
                   </div>
                 </div>
                 {guestMode && (
                   <p className="guest-note">
-                    No sign-in required. Ask about revenue, customer retention,
-                    or internal definitions. {config?.guest_daily_limit} runs per
-                    browser per day, while public slots last. Forecasts are
-                    available in the recorded examples.
+                    No sign-in required. Live forecasts aren’t available to guests;
+                    see a forecast in the recorded demo.
                   </p>
                 )}
               </section>
               {!run && (
                 <section className="example-grid">
-                  {examples.map((item) => (
+                  {examples.filter((item) => !guestMode || item.number !== "02").map((item) => (
                     <button
                       className="example-card"
                       key={item.number}
