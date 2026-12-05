@@ -309,6 +309,7 @@ class HostedEngine:
                     "execution_type": self.settings.execution_mode,
                     "report": None,
                     "judge": None,
+                    "limitations": [],
                 },
             )
             if graph.get_state(config).next != ("judge",):

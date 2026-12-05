@@ -371,6 +371,11 @@ def customer_intelligence(
         "top_customers": top[
             ["customer_id", "country_code", *FEATURES, "inactivity_probability", "priority"]
         ].to_dict("records"),
+        "risk_leaders": current.sort_values(
+            ["inactivity_probability", "customer_id"], ascending=[False, True]
+        )
+        .head(3)[["customer_id", "country_code", "inactivity_probability"]]
+        .to_dict("records"),
         "feature_explanations": explanation,
         "cutoffs": [str(c) for c in cutoffs],
         "purge_days": 90,

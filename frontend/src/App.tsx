@@ -89,7 +89,12 @@ type Forecast = {
 type Customers = {
   selected_model: string;
   eligible_customers: number;
-  test_metrics: Record<string, number>;
+  test_metrics: Record<string, number | null>;
+  risk_leaders?: {
+    customer_id: string;
+    country_code: string;
+    inactivity_probability: number;
+  }[];
   top_customers: {
     customer_id: string;
     country_code: string;
@@ -126,7 +131,7 @@ type Run = {
     judge?: { decision: string; explanation: string } | null;
     review?: { decision: string; code: string; explanation: string };
     failures: Record<string, string>;
-    limitations: string[];
+    limitations?: string[];
     plan: { tasks: PlannedTask[] };
   };
 };
@@ -506,6 +511,9 @@ export default function App() {
     });
   });
   if (liveProvider) {
+    const customerTemplate =
+      Object.keys(results || {}).length === 1 &&
+      Boolean(results?.customers?.risk_leaders?.length);
     const reportDone =
       Boolean(run?.result?.report) ||
       Boolean(run?.result?.review) ||
@@ -518,7 +526,9 @@ export default function App() {
     nodes.push({
       id: "reporter",
       position: { x: 500, y: 90 },
-      data: { label: `Report · NVIDIA · ${reportDone ? "ready" : "pending"}` },
+      data: {
+        label: `Report · ${customerTemplate ? "Evidence template" : "NVIDIA"} · ${reportDone ? "ready" : "pending"}`,
+      },
       className: reportDone ? "graph-accepted" : "",
     });
     edges.push({ id: "reporter-judge", source: "reporter", target: "judge" });
@@ -1021,7 +1031,7 @@ export default function App() {
                         <div className="limitations">
                           <h3>Scope & limitations</h3>
                           {[
-                            ...run.result.limitations,
+                            ...(run.result.limitations ?? []),
                             ...Object.entries(run.result.failures).map(
                               ([k, v]) => `${k}: ${v}`,
                             ),
@@ -1404,10 +1414,26 @@ function CustomerPanel({ data }: { data: Customers }) {
         {Object.entries(data.test_metrics).map(([k, v]) => (
           <div key={k}>
             <small>{k.replaceAll("_", " ").toUpperCase()}</small>
-            <strong>{Number.isInteger(v) ? v : v.toFixed(3)}</strong>
+            <strong>
+              {v === null ? "Unavailable" : Number.isInteger(v) ? v : v.toFixed(3)}
+            </strong>
           </div>
         ))}
       </div>
+      {Boolean(data.risk_leaders?.length) && (
+        <p className="method-note">
+          Highest predicted risk:{" "}
+          {data.risk_leaders
+            ?.map(
+              (row) =>
+                `${row.country_code} ${row.customer_id.slice(0, 8)} (${(row.inactivity_probability * 100).toFixed(1)}%)`,
+            )
+            .join(", ")}
+        </p>
+      )}
+      <p className="method-note">
+        The table is ranked by retention priority (risk × past purchase value).
+      </p>
       <div className="table-wrap">
         <table>
           <thead>

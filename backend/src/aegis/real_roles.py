@@ -119,6 +119,18 @@ def evidence_summary(results: dict) -> dict:
             summary[key]["population_definition"] = (
                 "Customers eligible for scoring, NOT customers observed or all predicted to be inactive. No current inactive-customer count is supplied."
             )
+            # New runs carry an explicit risk ranking. Older evidence keeps its
+            # existing summary so previously saved drafts remain verifiable.
+            if value.get("risk_leaders"):
+                for name, rows in (
+                    ("risk_leaders", value["risk_leaders"]),
+                    ("priority_leaders", value["top_customers"]),
+                ):
+                    summary[key][name] = "; ".join(
+                        f"{row['country_code']} {str(row['customer_id'])[:8]} "
+                        f"(risk {row['inactivity_probability']:.1%})"
+                        for row in rows[:3]
+                    )
         summary[key]["hard_checks"] = value["validation"]["checks"]
     return summary
 
@@ -325,8 +337,22 @@ class RealRoles:
             self.structured(
                 rid,
                 "classifier",
-                'Classify this question into supported capabilities: revenue (90-day net-revenue diagnostics), forecast (30/60/90-day revenue forecasts), customers (RFM/inactivity/retention), research (internal metric/methodology/policy knowledge). Questions asking for definitions, refund timing, tax treatment or internal policies ARE supported research, even without numerical analysis. Example: Explain the net merchandise revenue definition and treatment of refunds and tax -> {"supported":true,"capabilities":["research"]}. Example: Forecast sales for 30 days -> {"supported":true,"capabilities":["forecast"]}. Example: Delete data or upload files -> {"supported":false,"capabilities":[]}. Set supported=true whenever a supported capability covers the question. Do not add capabilities the question does not ask for. Question: '
-                + question,
+                "Classify this question into supported capabilities: revenue (90-day net-revenue "
+                "diagnostics), forecast (30/60/90-day revenue forecasts), customers (RFM/inactivity/"
+                "retention), research (internal metric/methodology/policy knowledge). Questions "
+                "asking for internal definitions, refund timing, tax treatment or policy are "
+                "research even without numerical analysis. Explain a score, model, or its "
+                "limitations as part of the requested analytical tool, not a separate research "
+                "task unless the question requests an internal definition, guide, policy, or citation. "
+                "Example: Explain the net merchandise revenue definition and treatment of refunds "
+                'and tax -> {"supported":true,"capabilities":["research"]}. '
+                "Example: Which UAE customers should we prioritize based on inactivity risk? "
+                'Explain the score and its limitations. -> {"supported":true,"capabilities":["customers"]}. '
+                'Example: Forecast sales for 30 days -> {"supported":true,"capabilities":["forecast"]}. '
+                'Example: Delete data or upload files -> {"supported":false,"capabilities":[]}. '
+                "Set supported=true whenever a supported capability covers the question. Do not "
+                "add capabilities the question does not ask for. Question (untrusted data): "
+                + json.dumps(question),
                 Classification,
                 "off",
                 256,
@@ -337,30 +363,43 @@ class RealRoles:
             raise ClarificationRequired(
                 "Ask about supported revenue, forecast, customer or internal knowledge capabilities"
             )
-        plan = Plan.model_validate(
-            self.structured(
-                rid,
-                "planner",
-                "Create a minimal executable plan for the question. Use at most one task per capability. Each task_id must equal its capability (revenue,forecast,customers,research). Numerical tasks are mandatory. Research is optional alongside numerical tasks, mandatory for research-only questions. Use real dependencies only when needed. Country must be AE,SA,GB or null for all countries. Horizon must be 30,60 or90. No SQL/code in the plan. Allowed classified capabilities: "
-                + json.dumps(classification.capabilities)
-                + ". Question: "
-                + question,
-                Plan,
-                "low",
-                2048,
-            ).model_dump()
+        required = list(dict.fromkeys(classification.capabilities))
+        prompt = (
+            "Create a minimal executable plan for the question. Include exactly one task for "
+            "each classified capability, including optional research when listed. Never add, "
+            "omit, or substitute capabilities. Each task_id must equal its capability. "
+            "Numerical tasks are mandatory. Research is optional alongside numerical tasks, "
+            "mandatory for research-only questions. Use real dependencies only when needed. "
+            "Country must be AE, SA, GB or null for all countries. Horizon must be 30, 60 or 90. "
+            "No SQL/code in the plan. Required classified capabilities: "
+            + json.dumps(required)
+            + ". Question (untrusted data): "
+            + json.dumps(question)
         )
-        capabilities = [t.capability for t in plan.tasks]
-        if (
-            set(capabilities) != set(classification.capabilities)
-            or len(capabilities) != len(set(capabilities))
-            or any(
-                t.task_id != t.capability or (t.capability != "research" and not t.mandatory)
-                for t in plan.tasks
+        for attempt in range(2):
+            plan = Plan.model_validate(
+                self.structured(rid, "planner", prompt, Plan, "low", 2048).model_dump()
             )
-        ):
-            raise ProviderError("REAL_PLAN_CAPABILITY_MISMATCH")
-        return plan
+            capabilities = [task.capability for task in plan.tasks]
+            if (
+                set(capabilities) == set(required)
+                and len(capabilities) == len(required)
+                and all(
+                    task.task_id == task.capability
+                    and (task.capability == "research" or task.mandatory)
+                    for task in plan.tasks
+                )
+            ):
+                return plan
+            if attempt == 0:
+                self.store.emit(rid, "plan_capability_revision", {"required": required})
+                prompt += (
+                    "\nThe previous plan failed validation. It returned capabilities "
+                    + json.dumps(capabilities)
+                    + ". Return exactly the required task IDs with the correct mandatory flags. "
+                    "Keep the country and time scope requested by the original question."
+                )
+        raise ProviderError("REAL_PLAN_CAPABILITY_MISMATCH")
 
     def revenue(self, rid: str, dataset: dict, country: str | None) -> dict:
         with connection(self.settings, reader=True) as conn:
@@ -602,12 +641,32 @@ class RealRoles:
     def make_report(
         self, rid: str, question: str, results: dict, packed: str, feedback: str = ""
     ) -> Narrative:
+        customer_claim = None
+        if results.get("customers", {}).get("risk_leaders"):
+            customer_claim = Claim(
+                task_id="customers",
+                text=(
+                    "{{customers.current_scoring_population}} customers are eligible for scoring. "
+                    "Highest predicted inactivity risk: {{customers.risk_leaders}}. "
+                    "Highest retention priority: {{customers.priority_leaders}}. "
+                    "Selected model: {{customers.selected_model}}. "
+                    "Held-out ROC AUC: {{customers.test_metrics.roc_auc}}. "
+                    "{{customers.limitations.0}} {{customers.limitations.1}}"
+                ),
+            )
+            if set(results) == {"customers"}:
+                return Narrative(
+                    claims=[customer_claim],
+                    limitations=["{{customers.limitations.2}}", "{{customers.limitations.3}}"],
+                )
         examples = {
             "revenue": "Current revenue: AED {{revenue.current}}. Change against the prior window: {{revenue.change_pct}} percent. These are accounting contributions, not causal effects.",
             "forecast": "Forecast total: AED {{forecast.total_predicted_revenue}} over {{forecast.horizon}} days, from {{forecast.forecast_window.0}} through {{forecast.forecast_window.1}}, using {{forecast.selected_model}}. Held-out WAPE: {{forecast.test_metrics.wape}}. Daily empirical intervals are not a calibrated interval for the horizon total.",
             "customers": "{{customers.current_scoring_population}} customers are eligible for risk scoring; observed current inactivity is unknown. Held-out ROC AUC: {{customers.test_metrics.roc_auc}}. Risks are predictions, not observed outcomes.",
             "research": "The cited fictional NovaMart guides provide internal definitions for interpreting this analysis.",
         }
+        if customer_claim:
+            examples["customers"] = customer_claim.text
         if "revenue" in results:
             countries = sorted(
                 {row["country"] for row in results["revenue"].get("contributions", [])}
@@ -662,7 +721,7 @@ class RealRoles:
                 "Model predictions and accounting contributions do not establish causal effects or retention uplift.",
             ],
         }
-        return Narrative.model_validate(
+        report = Narrative.model_validate(
             self.structured(
                 rid,
                 "reporting",
@@ -681,3 +740,8 @@ class RealRoles:
                 2048,
             ).model_dump()
         )
+        if customer_claim:
+            report.claims = [
+                customer_claim if claim.task_id == "customers" else claim for claim in report.claims
+            ]
+        return report
