@@ -1,4 +1,4 @@
-"""Opaque browser sessions and limits for public live analysis."""
+"""Opaque browser sessions for public live analysis."""
 
 import hashlib
 import re
@@ -6,8 +6,6 @@ import re
 OWNER_PREFIX = "guest:"
 COOKIE = "__Host-aegis-guest"
 SESSION_SECONDS = 86_400
-DAILY_SESSION_LIMIT = 2
-DAILY_SITE_LIMIT = 8
 
 
 def guest_owner(token: str) -> str | None:

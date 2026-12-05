@@ -4,7 +4,7 @@ import secrets
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
@@ -12,17 +12,31 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from aegis.config import Settings, get_settings
 from aegis.contracts import Plan, RunRequest, Task
 from aegis.database import active_dataset, connection
 from aegis.engine import Engine
 from aegis.examples import recorded_examples, recorded_run
-from aegis.guest import COOKIE, DAILY_SESSION_LIMIT, OWNER_PREFIX, SESSION_SECONDS, guest_owner
+from aegis.guest import COOKIE, OWNER_PREFIX, SESSION_SECONDS, guest_owner
+from aegis.nvidia import NvidiaChat
+from aegis.provider_usage import ProviderBudgetExceeded, ProviderError, ProviderUsage
 from aegis.providers import ClarificationRequired, MockPlanner
 from aegis.reports import csv_report, html_report
 from aegis.store import AdmissionDenied, Store
+
+GUIDE_CATALOG = (
+    "NovaMart is a fictional retailer. Its synthetic database contains orders and line items, "
+    "products and categories, customer purchase histories, payments, discounts, returns and refunds. "
+    'Supported example prompts: "Why has revenue declined over the past 90 days?" '
+    'and "Which customers should we prioritize for retention?"'
+)
+
+
+class GuideRequest(BaseModel):
+    mode: Literal["greeting", "guide"]
+    question: str = Field(default="", max_length=2000)
 
 
 class Identity(BaseModel):
@@ -74,6 +88,23 @@ async def identity(
         raise HTTPException(401, "Session verification unavailable") from exc
 
 
+def check_guest_origin(request: Request) -> None:
+    if request.headers.get("sec-fetch-site") not in {None, "none", "same-origin"}:
+        raise HTTPException(403, "Submit guest questions from the AegisAI console")
+
+
+async def guide_access(
+    request: Request, settings: Annotated[Settings, Depends(get_settings)]
+) -> bool:
+    if settings.guest_runs_available and "authorization" not in request.headers:
+        check_guest_origin(request)
+        return True
+    user = await identity(request, settings)
+    if settings.execution_mode == "real_provider" and not user.tester:
+        raise HTTPException(403, "Use the guest console or an approved tester account")
+    return False
+
+
 def prepare_guest_session(
     request: Request,
     response: Response,
@@ -81,8 +112,7 @@ def prepare_guest_session(
 ) -> None:
     if not settings.guest_runs_available or "authorization" in request.headers:
         return
-    if request.headers.get("sec-fetch-site") not in {None, "none", "same-origin"}:
-        raise HTTPException(403, "Submit guest questions from the AegisAI console")
+    check_guest_origin(request)
     if guest_owner(request.cookies.get(COOKIE, "")):
         return
     token = secrets.token_urlsafe(32)
@@ -195,7 +225,6 @@ def create_app() -> FastAPI:
             "guest_runs_enabled": settings.guest_runs_available,
             "guest_session_active": settings.guest_runs_available
             and guest_owner(request.cookies.get(COOKIE, "")) is not None,
-            "guest_daily_limit": DAILY_SESSION_LIMIT,
             "capabilities": ["revenue", "forecast", "customers"]
             + (
                 ["research"]
@@ -210,11 +239,66 @@ def create_app() -> FastAPI:
             ],
         }
 
-    @app.get("/api/dataset")
-    def dataset(
-        user: Annotated[Identity, Depends(identity)],
+    @app.post("/api/guide")
+    def guide(
+        body: GuideRequest,
+        guest: Annotated[bool, Depends(guide_access)],
         settings: Annotated[Settings, Depends(get_settings)],
     ) -> dict:
+        greeting = body.mode == "greeting"
+        scope = (
+            "You are AegisAI. Reply with a warm, one-sentence greeting and invite the visitor "
+            "to use the Data & prompt guide. Do not perform an analysis."
+            if greeting
+            else "You are the AegisAI onboarding guide. Assume the visitor has never used this app. "
+            "Answer their question directly and briefly in plain text. If they ask how to start or "
+            "test it, tell them to paste the exact prompt “Why has revenue declined over the past 90 days?” "
+            "into the question box and select Run analysis. Do not substitute a different prompt. "
+            "For a no-run walkthrough, suggest Watch recorded demo. "
+            "The demo uses built-in synthetic data, so no uploads are needed. "
+            "If they ask about data, describe the relevant data and suggest example prompts. "
+            "If asked for actual results, suggest running an analysis instead of guessing. "
+            "Do not invent data, results, capabilities, or UI controls. "
+            + GUIDE_CATALOG
+            + (
+                " Guests can run supported analyses without signing in. "
+                "Live forecasts are not available to guests; use Watch recorded demo instead."
+                if guest
+                else ""
+            )
+        )
+        if settings.execution_mode == "mock":
+            return {
+                "reply": "Hi! Try the Data & prompt guide to get started."
+                if greeting
+                else GUIDE_CATALOG
+                + " Enter an example in the question box and select Run analysis, "
+                "or select Watch recorded demo to explore an existing result."
+            }
+        try:
+            reply = NvidiaChat(settings, ProviderUsage(settings)).complete(
+                None,
+                "guide",
+                [
+                    {"role": "system", "content": scope},
+                    {
+                        "role": "user",
+                        "content": body.question.strip()
+                        or ("Hello!" if greeting else "What data and example prompts can I try?"),
+                    },
+                ],
+                reasoning="off",
+                max_tokens=80 if greeting else 400,
+            )
+        except ProviderBudgetExceeded as exc:
+            raise HTTPException(429, "The guide is busy. Try again in a minute.") from exc
+        except ProviderError as exc:
+            raise HTTPException(
+                503, "The guide is unavailable right now. Try again shortly."
+            ) from exc
+        return {"reply": reply.content.strip()}
+
+    def dataset_summary(settings: Settings) -> dict:
         data = active_dataset(settings)
         return {
             "dataset_version": data["dataset_version"],
@@ -223,6 +307,15 @@ def create_app() -> FastAPI:
             "synthetic": True,
             "row_counts": data["manifest"]["row_counts"],
         }
+
+    @app.get("/api/dataset")
+    async def dataset(
+        request: Request,
+        settings: Annotated[Settings, Depends(get_settings)],
+    ) -> dict:
+        if not settings.guest_runs_available or "authorization" in request.headers:
+            await identity(request, settings)
+        return await asyncio.to_thread(dataset_summary, settings)
 
     @app.get("/api/examples")
     def examples() -> dict:

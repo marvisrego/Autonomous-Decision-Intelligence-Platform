@@ -8,6 +8,9 @@ from aegis.database import connection
 
 Provider = Literal["nvidia", "openrouter"]
 Outcome = Literal["completed", "rejected", "uncertain", "invalid_response"]
+# The ledger requires a run FK. This internal record owns standalone guide calls,
+# never belongs to a browser, and never occupies an active analysis slot.
+GUIDE_LEDGER_ID = "7d388220-e601-4647-92dc-f1659af6a949"
 
 
 class ProviderError(RuntimeError):
@@ -30,28 +33,32 @@ class ProviderUsage:
     def __init__(self, settings: Settings):
         self.settings = settings
 
-    def reserve(self, rid: str, provider: Provider, role: str, model: str, tokens: int) -> str:
+    def reserve(
+        self, rid: str | None, provider: Provider, role: str, model: str, tokens: int
+    ) -> str:
         if (
             provider not in {"nvidia", "openrouter"}
             or type(tokens) is not int
             or not 1 <= tokens <= 2147483647
+            or (rid is None) != (role == "guide")
         ):
             raise ProviderError("INVALID_PROVIDER_RESERVATION")
         reservation = str(uuid4())
         with connection(self.settings) as conn:
             # One transaction lock across every role, provider, retry and process.
             conn.execute("SELECT pg_advisory_xact_lock(824022)")
-            run = conn.execute(
-                "SELECT status,cancel_requested,lease_expires_at>clock_timestamp() AS leased FROM app.runs WHERE run_id=%s FOR UPDATE",
-                (rid,),
-            ).fetchone()
-            if (
-                not run
-                or run["status"] not in {"queued", "running"}
-                or run["cancel_requested"]
-                or not run["leased"]
-            ):
-                raise ProviderError("PROVIDER_RUN_NOT_ACTIVE")
+            if rid is not None:
+                run = conn.execute(
+                    "SELECT status,cancel_requested,lease_expires_at>clock_timestamp() AS leased FROM app.runs WHERE run_id=%s FOR UPDATE",
+                    (rid,),
+                ).fetchone()
+                if (
+                    not run
+                    or run["status"] not in {"queued", "running"}
+                    or run["cancel_requested"]
+                    or not run["leased"]
+                ):
+                    raise ProviderError("PROVIDER_RUN_NOT_ACTIVE")
             counts = conn.execute(
                 """SELECT
                   count(*) FILTER(WHERE created_at>clock_timestamp()-interval '1 minute') AS minute_calls,
@@ -76,9 +83,16 @@ class ProviderUsage:
             for exceeded, code in limits:
                 if exceeded:
                     raise ProviderBudgetExceeded(code)
+            if rid is None:
+                conn.execute(
+                    """INSERT INTO app.runs(run_id,user_id,question,status,execution_type,completed_at)
+                    VALUES(%s,'system:guide','Guide usage ledger','completed','real_provider',now())
+                    ON CONFLICT (run_id) DO NOTHING""",
+                    (GUIDE_LEDGER_ID,),
+                )
             conn.execute(
                 "INSERT INTO app.provider_usage(reservation_id,provider,run_id,role,model,reserved_tokens) VALUES(%s,%s,%s,%s,%s,%s)",
-                (reservation, provider, rid, role, model, tokens),
+                (reservation, provider, rid or GUIDE_LEDGER_ID, role, model, tokens),
             )
         return reservation
 

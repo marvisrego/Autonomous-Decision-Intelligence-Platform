@@ -8,7 +8,6 @@ from psycopg.types.json import Jsonb
 
 from aegis.config import Settings
 from aegis.database import connection
-from aegis.guest import DAILY_SESSION_LIMIT, DAILY_SITE_LIMIT, OWNER_PREFIX
 
 
 class AdmissionDenied(ValueError):
@@ -29,22 +28,6 @@ class Store:
         rid = str(uuid4())
         with connection(self.settings) as conn:
             conn.execute("SELECT pg_advisory_xact_lock(824021)")
-            if user_id.startswith(OWNER_PREFIX):
-                quota = conn.execute(
-                    """
-                    SELECT count(*) AS site, count(*) FILTER (WHERE user_id=%s) AS browser
-                    FROM app.runs
-                    WHERE user_id LIKE %s AND created_at >= date_trunc('day', now(), 'UTC')
-                    """,
-                    (user_id, OWNER_PREFIX + "%"),
-                ).fetchone()
-                assert quota is not None
-                if quota["browser"] >= DAILY_SESSION_LIMIT:
-                    raise AdmissionDenied("This browser reached today's guest analysis limit")
-                if quota["site"] >= DAILY_SITE_LIMIT:
-                    raise AdmissionDenied(
-                        "Today's public analysis slots are used. Try again tomorrow (UTC)"
-                    )
             conn.execute(
                 "UPDATE app.runs SET status='interrupted',error_code='LEASE_EXPIRED' WHERE status IN ('running','queued') AND lease_expires_at<now()"
             )

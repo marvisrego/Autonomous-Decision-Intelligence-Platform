@@ -23,6 +23,7 @@ from aegis.provider_usage import ProviderError, ProviderStructuredOutputError, P
 
 Role = Literal[
     "classifier",
+    "guide",
     "planner",
     "sql",
     "analytics",
@@ -34,6 +35,7 @@ Role = Literal[
 ]
 ROLE_MODELS = {
     "classifier": "classifier_model",
+    "guide": "classifier_model",
     "planner": "planner_model",
     "sql": "sql_model",
     "analytics": "worker_model",
@@ -43,7 +45,7 @@ ROLE_MODELS = {
     "judge": "judge_model",
     "reporting": "worker_model",
 }
-ROLE_OUTPUT_CAPS = {"classifier": 256, "planner": 2048, "sql": 2048, "judge": 8192}
+ROLE_OUTPUT_CAPS = {"classifier": 256, "guide": 400, "planner": 2048, "sql": 2048, "judge": 8192}
 # NVIDIA's hosted Super VL endpoint returns this internal model identifier.
 # Keep the allowlist tied to the requested model, rather than accepting arbitrary IDs.
 RESPONSE_MODEL_ALIASES = {
@@ -108,7 +110,7 @@ class NvidiaChat:
 
     def complete(
         self,
-        rid: str,
+        rid: str | None,
         role: Role,
         messages: list[dict[str, str]],
         *,
@@ -185,7 +187,8 @@ class NvidiaChat:
             trust_env=False,
             transport=self.transport,
         ) as client:
-            for attempt in range(3):
+            attempts = 1 if role == "guide" else 3
+            for attempt in range(attempts):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise ProviderError("PROVIDER_DEADLINE_EXCEEDED")
@@ -201,7 +204,7 @@ class NvidiaChat:
                         status = response.status_code
                         if status != 200:
                             self.usage.finish(reservation, "rejected")
-                            if status in {429, 500, 502, 503, 504} and attempt < 2:
+                            if status in {429, 500, 502, 503, 504} and attempt + 1 < attempts:
                                 delay = retry_delay(response.headers.get("retry-after"), attempt)
                             else:
                                 raise ProviderError(
@@ -225,7 +228,7 @@ class NvidiaChat:
                             )
                 except httpx.HTTPError:
                     self.usage.finish(reservation, "uncertain")
-                    if attempt == 2:
+                    if attempt + 1 == attempts:
                         raise ProviderError("PROVIDER_TRANSPORT_FAILURE") from None
                     delay = retry_delay(None, attempt)
                 except ProviderError:
