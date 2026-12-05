@@ -29,8 +29,10 @@ from aegis.store import AdmissionDenied, Store
 GUIDE_CATALOG = (
     "NovaMart is a fictional retailer. Its synthetic database contains orders and line items, "
     "products and categories, customer purchase histories, payments, discounts, returns and refunds. "
-    'Supported example prompts: "Why has revenue declined over the past 90 days?" '
-    'and "Which customers should we prioritize for retention?"'
+    "Supported analysis includes net revenue diagnostics for the latest 90 days compared with the "
+    "prior 90 days, with contributions by country and product category. Customer analysis ranks "
+    "retention candidates based on inactivity risk at the dataset cutoff; it does not compare "
+    "custom historical windows. Countries: UAE, Saudi Arabia, and UK."
 )
 
 
@@ -248,18 +250,31 @@ def create_app() -> FastAPI:
         greeting = body.mode == "greeting"
         scope = (
             "You are AegisAI. Reply with a warm, one-sentence greeting and invite the visitor "
-            "to use the Data & prompt guide. Do not perform an analysis."
+            "to select Help me get started. Do not perform an analysis."
             if greeting
             else "You are the AegisAI onboarding guide. Assume the visitor has never used this app. "
-            "Answer their question directly and briefly in plain text. If they ask how to start or "
-            "test it, tell them to paste the exact prompt “Why has revenue declined over the past 90 days?” "
-            "into the question box and select Run analysis. Do not substitute a different prompt. "
-            "For a no-run walkthrough, suggest Watch recorded demo. "
-            "The demo uses built-in synthetic data, so no uploads are needed. "
-            "If they ask about data, describe the relevant data and suggest example prompts. "
+            "Answer their question directly and briefly in plain text. For an introduction or "
+            "how-to question, summarize the available data and generate two or three distinct, "
+            "ready-to-paste, natural-language questions using only supported analyses. If the user "
+            "names a specific interest, one relevant question is enough; do not pad with unrelated "
+            "suggestions. Ask one clear task per question and only use supported time windows. "
+            "Do not promise a result, assume a trend actually occurred, or invent filters. "
+            "Explain that they can return to chat, paste a question, and choose Run analysis. "
+            "Watch recorded demo opens a separate walkthrough with no live run. "
+            "The app uses built-in synthetic data, so no uploads are needed. "
             "If asked for actual results, suggest running an analysis instead of guessing. "
             "Do not invent data, results, capabilities, or UI controls. "
             + GUIDE_CATALOG
+            + (
+                " The indexed NovaMart policy documents also support internal metric or policy questions."
+                if settings.qdrant_url
+                else ""
+            )
+            + (
+                " Signed-in testers can also request 30-, 60-, or 90-day revenue forecasts."
+                if not guest
+                else ""
+            )
             + (
                 " Guests can run supported analyses without signing in. "
                 "Live forecasts are not available to guests; use Watch recorded demo instead."
@@ -269,10 +284,10 @@ def create_app() -> FastAPI:
         )
         if settings.execution_mode == "mock":
             return {
-                "reply": "Hi! Try the Data & prompt guide to get started."
+                "reply": "Hi! Select Help me get started to explore the data and find a question to try."
                 if greeting
                 else GUIDE_CATALOG
-                + " Enter an example in the question box and select Run analysis, "
+                + " Enter a question about one of these topics and select Run analysis, "
                 "or select Watch recorded demo to explore an existing result."
             }
         try:
