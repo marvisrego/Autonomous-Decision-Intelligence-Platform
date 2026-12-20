@@ -13,15 +13,29 @@
     <style>
       .startup { min-height: 95vh; display: grid; place-content: center; justify-items: center; gap: 12px; color: #b5a6ff; background: #101116; font: 14px system-ui, sans-serif; }
       body:has(.startup) { margin: 0; background: #101116; }
-      .startup-spinner { width: 24px; height: 24px; border: 2px solid #383749; border-top-color: #b5a6ff; border-radius: 50%; animation: startup-spin 0.8s linear infinite; }
-      @keyframes startup-spin { to { transform: rotate(360deg); } }
-      @media (prefers-reduced-motion: reduce) { .startup-spinner { animation: none; } }
+      /* Shared by startup and in-app loaders, including before the JS bundle arrives. */
+      .spinner {
+        display: inline-block;
+        flex: none;
+        width: var(--spinner-size, 24px);
+        height: var(--spinner-size, 24px);
+        box-sizing: border-box;
+        border: 2px solid color-mix(in srgb, currentColor 20%, transparent);
+        border-top-color: currentColor;
+        border-right-color: currentColor;
+        border-radius: 50%;
+        animation: aegis-loading .8s linear infinite;
+      }
+      @keyframes aegis-loading { to { transform: rotate(1turn); } }
+      @media (prefers-reduced-motion: reduce) {
+        .spinner { animation-duration: 1.6s; }
+      }
     </style>
   </head>
   <body>
     <div id="root">
       <div class="startup" role="status">
-        <span class="startup-spinner" aria-hidden="true"></span>
+        <span class="spinner" aria-hidden="true"></span>
         Opening AegisAI…
       </div>
     </div>

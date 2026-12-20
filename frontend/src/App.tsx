@@ -1099,8 +1099,13 @@ export default function App() {
                       disabled={!config || (config.environment === "production" && !guestMode) || (sendsToGuide ? !question.trim() || guideBusy : question.trim().length < 10 || running)}
                       onClick={() => void submit()}
                     >
-                      {sendsToGuide ? (guideBusy ? <Loading>Sending…</Loading> : "Send to guide") : running ? <Loading>Analysis running…</Loading> : "Run analysis"}{" "}
-                      <ArrowUp size={18} />
+                      {sendsToGuide && guideBusy ? (
+                        <Loading>Sending…</Loading>
+                      ) : !sendsToGuide && running ? (
+                        <Loading>Analysis running…</Loading>
+                      ) : (
+                        <>{sendsToGuide ? "Send to guide" : "Run analysis"} <ArrowUp size={18} /></>
+                      )}
                     </button>
                   </div>
                 </div>

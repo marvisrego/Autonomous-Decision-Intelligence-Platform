@@ -275,7 +275,7 @@ h1 > span {
   align-items: center;
   color: var(--accent);
   font-size: 12px;
-  padding: 12px 0;
+  padding: 12px 24px;
 }
 .current-activity > span + span {
   color: var(--muted);
@@ -300,12 +300,7 @@ h1 > span {
   gap: 0.55em;
 }
 .loading-status .spinner {
-  flex: none;
-  width: 1em;
-  height: 1em;
-  border-color: transparent;
-  border-top-color: currentColor;
-  border-right-color: currentColor;
+  --spinner-size: max(14px, 1.1em);
 }
 .composer {
   border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
@@ -725,14 +720,10 @@ pre {
   font-size: 14px;
   line-height: 1.8;
 }
-.spinner {
-  display: inline-block;
-  width: 22px;
-  height: 22px;
-  border: 1px solid var(--border);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: spin 1s linear infinite;
+.pending > .spinner {
+  --spinner-size: 32px;
+  color: var(--accent);
+  margin-bottom: 12px;
 }
 .history-list {
   margin-top: 35px;
@@ -792,11 +783,6 @@ pre {
 .evaluation-symbol {
   color: var(--accent);
   font-size: 48px;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 @media (max-width: 1050px) {
   .sidebar { width: 224px; padding-inline: 10px; }
@@ -1010,7 +996,8 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10
   .chat-content.landing { padding-block: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *,
+  /* Keep only the compact progress indicators moving. */
+  *:not(.spinner),
   *::before,
   *::after {
     animation: none !important;
