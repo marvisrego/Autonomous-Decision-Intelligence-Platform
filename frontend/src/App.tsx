@@ -1,14 +1,17 @@
 import {
+  ArrowUp, ArrowUpRight, ChartNoAxesCombined, CircleHelp, CirclePlay,
+  Database, History, Moon, Plus, Sparkles, Sun, Table2,
+} from "lucide-react";
+import { Starters, Welcome } from "./Welcome";
+import {
   lazy,
   Suspense,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
 import type { Edge, Node } from "@xyflow/react";
-import { createClient, type Session } from "@supabase/supabase-js";
 import "@xyflow/react/dist/style.css";
 const ExecutionGraph = lazy(() => import("./ExecutionGraph"));
 const RevenueChart = lazy(() =>
@@ -23,8 +26,6 @@ type Config = {
   execution_type: string;
   environment: string;
   database_profile: string;
-  supabase_url: string;
-  supabase_publishable_key: string;
   fault_injection_enabled: boolean;
   guest_runs_enabled?: boolean;
   guest_session_active?: boolean;
@@ -206,17 +207,13 @@ export default function App() {
   const run = isDemo ? (demoRun?.run_id === demoId ? demoRun : null) : chatRun;
   const events = isDemo ? run?.events ?? [] : chatEvents;
   const [runAction, setRunAction] = useState("");
-  const [authBusy, setAuthBusy] = useState(false);
   const [error, setError] = useState("");
+  const [connectionError, setConnectionError] = useState("");
   const [connection, setConnection] = useState("Connecting");
   const [theme, setTheme] = useState(
     () => localStorage.getItem("aegis-theme") || "dark",
   );
-  const [session, setSession] = useState<Session | null>(null);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [loginOpen, setLoginOpen] = useState(false);
-  const guestMode = Boolean(config?.guest_runs_enabled && !session);
+  const guestMode = Boolean(config?.guest_runs_enabled);
   const isGreeting = greetingOnly.test(question.trim());
   const helpQuestion = question.trim().replace(/^(?:hi|hello|hey)[,!]?\s+/i, "");
   const sendsToGuide = isGreeting || helpQuestions.some((pattern) => pattern.test(helpQuestion));
@@ -249,13 +246,6 @@ export default function App() {
       guideExchangeRef.current?.scrollIntoView({ block: "nearest" });
     }
   }, [view, guideBusy]);
-  const client = useMemo(
-    () =>
-      config?.supabase_url && config.supabase_publishable_key
-        ? createClient(config.supabase_url, config.supabase_publishable_key)
-        : null,
-    [config],
-  );
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("aegis-theme", theme);
@@ -271,29 +261,15 @@ export default function App() {
       })
       .then(setConfig)
       .catch((e) => {
-        setError(e.message);
+        setConnectionError(e.message);
         setConnection("Offline");
       });
   }, []);
-  useEffect(() => {
-    if (!client) return;
-    void client.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data } = client.auth.onAuthStateChange((_event, next) =>
-      setSession(next),
-    );
-    return () => data.subscription.unsubscribe();
-  }, [client]);
-  const headers = useCallback(
-    (): Record<string, string> =>
-      session ? { Authorization: `Bearer ${session.access_token}` } : {},
-    [session],
-  );
   const request = useCallback(
     async <T,>(url: string, options: RequestInit = {}): Promise<T> => {
       const response = await fetch(url, {
         ...options,
         headers: {
-          ...headers(),
           "Content-Type": "application/json",
           ...options.headers,
         },
@@ -307,10 +283,11 @@ export default function App() {
         );
       return body as T;
     },
-    [headers],
+    [],
   );
   const refresh = useCallback(async () => {
     setConnection("Connecting");
+    setConnectionError("");
     try {
       const [data, past] = await Promise.all([
         request<Dataset>("/api/dataset"),
@@ -320,22 +297,22 @@ export default function App() {
       setHistory(past);
       setConnection("Connected");
     } catch (e) {
-      setError((e as Error).message);
+      setConnectionError((e as Error).message);
       setConnection("Setup required");
     }
   }, [request]);
   useEffect(() => {
     if (
       config &&
-      (config.environment === "development" || session || config.guest_session_active)
+      (config.environment !== "production" || config.guest_session_active)
     )
       void refresh();
-  }, [config, session, refresh]);
+  }, [config, refresh]);
 
   useEffect(() => {
-    if (!config || config.environment !== "production" || session || config.guest_session_active) return;
+    if (!config || config.environment !== "production" || config.guest_session_active) return;
     if (!guestMode) {
-      setConnection("Sign-in required");
+      setConnection("Recorded demo only");
       return;
     }
     setConnection("Connecting");
@@ -353,7 +330,7 @@ export default function App() {
         if (!abort.signal.aborted) setConnection("Dataset unavailable");
       });
     return () => abort.abort();
-  }, [config, guestMode, request, session]);
+  }, [config, guestMode, request]);
 
   useEffect(() => {
     if (!runId) return;
@@ -372,7 +349,7 @@ export default function App() {
           setRun(detail);
           const response = await fetch(
             `/api/runs/${runId}/events?after=${cursor}`,
-            { headers: headers(), signal: abort.signal },
+            { signal: abort.signal },
           );
           if (!response.ok || !response.body)
             throw Error("Execution stream unavailable");
@@ -433,14 +410,10 @@ export default function App() {
     };
     void watch();
     return () => abort.abort();
-  }, [runId, headers, request, refresh, streamEpoch]);
+  }, [runId, request, refresh, streamEpoch]);
 
   const askGuide = async (mode: "greeting" | "guide", message = "") => {
     if (!config || guideBusy) return;
-    if (config.environment === "production" && !session && !guestMode) {
-      setLoginOpen(true);
-      return;
-    }
     setGuideQuestion(message);
     setGuideBusy(true);
     setGuideError("");
@@ -464,10 +437,6 @@ export default function App() {
       return;
     }
     if (!config || question.trim().length < 10 || running) return;
-    if (config.environment === "production" && !session && !guestMode) {
-      setLoginOpen(true);
-      return;
-    }
     setBusy(true);
     setError("");
     try {
@@ -497,7 +466,6 @@ export default function App() {
     try {
       const response = await fetch(
         `/api/${run.is_example ? "examples" : "runs"}/${run.run_id}/report?format=${format}`,
-        { headers: headers() },
       );
       if (!response.ok) throw Error("Report is not available yet");
       const url = URL.createObjectURL(await response.blob());
@@ -604,6 +572,8 @@ export default function App() {
           : "graph-running",
     },
   ];
+  const alertMessage = error || (!isDemo && connectionError);
+  const welcome = view === "workspace" && !chatRun && !runId && !guideQuestion;
   const edges: Edge[] = [];
   taskIds.forEach((id, i) => {
     const last = events.filter((e) => e.payload.task_id === id).at(-1);
@@ -688,54 +658,56 @@ export default function App() {
           }}
           aria-label="AegisAI workspace"
         >
-          <span className="brand-mark">A</span>
-          <span>
-            Aegis<span className="brand-ai">AI</span>
-            <small>DECISION INTELLIGENCE</small>
-          </span>
+          <svg width="34" height="34" viewBox="0 0 36 36" fill="currentColor" aria-hidden="true">
+            <path d="M1 31 16 4h5L6 31zM10 31l12.8-23L35 31h-6L22.8 19 16 31zM20 31l3-6 3 6z"/>
+          </svg>
+          <span>Aegis<span className="brand-ai">AI</span></span>
         </a>
-        <div className="workspace-tag">
-          <span className="live-dot" /> NOVAMART{" "}
-          <span className="tiny-badge">SYNTHETIC</span>
-        </div>
-        <p className="nav-label">WORKSPACE</p>
+        <button className="new-chat" disabled={running || guideBusy} onClick={() => {
+          setRunId(null);
+          setRun(null);
+          setEvents([]);
+          setGuideQuestion("");
+          setQuestion("");
+          setFault("none");
+          if (config && dataset) setError("");
+          backToChat();
+        }}><Plus size={18} />New analysis</button>
         <nav aria-label="Main navigation">
-          {[
-            ["workspace", "◈", "Analysis studio"],
-            ["history", "◷", "Run history"],
-            ["data", "▦", "Data catalog"],
-            ["evaluation", "⌁", "Evaluation"],
-          ].map(([key, icon, text]) => (
+          <p className="nav-label">Workspace</p>
+          {([
+            ["workspace", Sparkles, "Analysis studio", "Studio"],
+            ["history", History, "Run history", "History"],
+            ["data", Table2, "Data catalog", "Data"],
+            ["evaluation", ChartNoAxesCombined, "Evaluation", "Evals"],
+            ["guide", CircleHelp, "Help me get started", "Guide"],
+            ["recorded-demo", CirclePlay, "Watch recorded demo", "Demo"],
+          ] as const).map(([key, Icon, text, shortLabel]) => (
             <button
               className={view === key ? "nav-item selected" : "nav-item"}
               aria-current={view === key ? "page" : undefined}
               key={key}
-              onClick={() => navigate(key as View)}
+              title={text}
+              aria-label={text}
+              onClick={() => navigate(key)}
             >
-              <span aria-hidden="true">{icon}</span>
-              {text}
+              <Icon size={18} />
+              <span>{text}</span>
+              <span className="mobile-label">{shortLabel}</span>
               {key === "history" && <small>{history.length}</small>}
             </button>
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <div className="environment">
-            <span className="live-dot" />
-            {connection === "Connecting" ? <Loading>Connecting</Loading> : connection}
-            <small>
-              {config?.execution_type === "mock"
-                ? "MOCK ORCHESTRATION"
-                : "PROVIDER MODE"}
-            </small>
-          </div>
-          <a
-            href="https://github.com/marvisrego/Autonomous-Decision-Intelligence-Platform"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Project repository ↗
+          <a href="https://github.com/marvisrego/Autonomous-Decision-Intelligence-Platform"
+             target="_blank" rel="noreferrer">
+            Project repository <ArrowUpRight size={15} />
           </a>
-          <p>Fictional business. Real computation.</p>
+          <div className="environment">
+            <Database size={19} />
+            <div>NovaMart <small>Synthetic retail data</small></div>
+            <span className={dataset ? "live-dot" : ""} />
+          </div>
         </div>
       </aside>
       <main className={view === "workspace" ? "chat-main" : undefined}>
@@ -751,55 +723,29 @@ export default function App() {
                   : view === "guide" ? "Getting started" : isDemo ? "Recorded demo" : "Evaluation"}
           </div>
           <div className="top-actions">
-            <span className="local-label">
-              {config?.environment === "development"
-                ? "LOCAL DEVELOPMENT"
-                : "DEMO ENVIRONMENT"}
+            <span className="local-label" title={config ? config.environment + " · " + config.execution_type : connection}>
+              {connection === "Connecting" ? <Loading>Connecting</Loading> : (
+                <><span className={dataset ? "live-dot" : "offline-dot"} />{connection}</>
+              )}
             </span>
             <button
               className="icon-button"
               aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
             >
-              {theme === "dark" ? "☀" : "☾"}
+              {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
             </button>
-            {client && (session || !config?.guest_runs_enabled) && (
-              <button
-                className="small-button"
-                disabled={authBusy}
-                onClick={() => {
-                  if (!session) {
-                    setLoginOpen(true);
-                    return;
-                  }
-                  setAuthBusy(true);
-                  void client.auth.signOut().then(({ error }) => {
-                    if (error) {
-                      setError(error.message);
-                      return;
-                    }
-                    setHistory([]);
-                    setRun(null);
-                    setRunId(null);
-                    setEvents([]);
-                    navigate("workspace");
-                    setTab("findings");
-                  }).catch((e) => setError((e as Error).message)).finally(() => setAuthBusy(false));
-                }}
-              >
-                {session ? (authBusy ? <Loading>Signing out…</Loading> : "Sign out") : "Sign in"}
-              </button>
-            )}
           </div>
         </header>
-        <div className={view === "workspace" ? "content chat-content" : "content"}>
-          {error && (
+        <div className={welcome ? "content chat-content landing" : view === "workspace" ? "content chat-content" : "content"}>
+          {alertMessage && (
             <div className="error-banner" role="alert">
-              <span>{error}</span>
+              <span>{alertMessage}</span>
               <button
                 onClick={() => {
                   setError("");
-                  void refresh();
+                  if (!config) window.location.reload();
+                  else void refresh();
                 }}
               >
                 Retry connection
@@ -846,16 +792,7 @@ export default function App() {
                   </>
                 ) : (
                   <>
-                    <div className="workspace-tools">
-                      <button className="small-button" onClick={() => navigate("guide")}>Help me get started</button>
-                      <button className="small-button" onClick={() => navigate("recorded-demo")}>Watch recorded demo</button>
-                    </div>
-                    {!chatRun && !runId && !guideQuestion && (
-                      <section className="chat-welcome">
-                        <h1>What would you like to explore?</h1>
-                        <p className="muted">Ask about NovaMart's synthetic retail data, or get help finding your first question.</p>
-                      </section>
-                    )}
+                    {welcome && <Welcome />}
                     {runId && !run && !error && <div className="empty"><Loading>Loading analysis…</Loading></div>}
                   </>
                 )}
@@ -872,7 +809,7 @@ export default function App() {
                       <span className={`status ${run.status}`}>
                         {run.status}
                       </span>
-                      {!run.is_example && !guestMode && (run.status === "interrupted" ||
+                      {!run.is_example && (run.status === "interrupted" ||
                         (run.status === "failed" &&
                           !run.result?.review &&
                           run.result?.failures.workflow &&
@@ -1065,11 +1002,7 @@ export default function App() {
                             {active(run.status)
                               ? "Open the execution graph or event log to inspect actual progress."
                               : run.error_code === "CLARIFICATION_REQUIRED"
-                                ? guestMode
-                                  ? "Ask about revenue, customer inactivity, or an internal metric or policy definition."
-                                  : "Ask for revenue diagnostics, a 30/60/90-day forecast, customer inactivity, or an internal metric or policy definition."
-                                : run.error_code === "GUEST_FORECAST_UNAVAILABLE"
-                                  ? "Guest runs don’t fit forecasts. Open the recorded forecast, or ask a question without a forecast."
+                                ? "Ask for revenue diagnostics, a 30/60/90-day forecast, customer inactivity, or an internal metric or policy definition."
                                 : run.error_code ||
                                   "No accepted outputs are available."}
                           </p>
@@ -1115,13 +1048,11 @@ export default function App() {
                 )}
               </div>
               {!isDemo && (
+              <>
               <section
                 className="composer"
                 aria-label="Ask a business question"
               >
-                <div className="composer-label">
-                  <span>◈</span> WHAT WOULD YOU LIKE TO UNDERSTAND?
-                </div>
                 <textarea
                   ref={queryRef}
                   aria-label="Business question"
@@ -1130,7 +1061,7 @@ export default function App() {
                   maxLength={2000}
                   onChange={(e) => setQuestion(e.target.value)}
                   onKeyDown={(e) => {
-                    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                    if (!e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && e.key === "Enter") {
                       e.preventDefault();
                       void submit();
                     }
@@ -1138,10 +1069,10 @@ export default function App() {
                 />
                 <div className="composer-footer">
                   <span className="context-chip">
-                    ▦ NovaMart retail ·{" "}
+                    <Database size={15} /> <span>NovaMart retail ·{" "}
                     {dataset
                       ? `${money(dataset.row_counts.orders)} orders`
-                      : connection === "Connecting" ? <Loading>Loading data…</Loading> : "Data not connected"}
+                      : connection === "Connecting" ? <Loading>Loading data…</Loading> : "Data not connected"}</span>
                   </span>
                   <div className="run-controls">
                     {config?.fault_injection_enabled && !guestMode && !sendsToGuide && (
@@ -1162,24 +1093,23 @@ export default function App() {
                         </option>
                       </select>
                     )}
-                    <span className="shortcut">Ctrl ↵</span>
+                    <span className="shortcut">Ctrl + Enter</span>
                     <button
                       className="primary-button"
-                      disabled={!config || (sendsToGuide ? !question.trim() || guideBusy : question.trim().length < 10 || running)}
+                      disabled={!config || (config.environment === "production" && !guestMode) || (sendsToGuide ? !question.trim() || guideBusy : question.trim().length < 10 || running)}
                       onClick={() => void submit()}
                     >
                       {sendsToGuide ? (guideBusy ? <Loading>Sending…</Loading> : "Send to guide") : running ? <Loading>Analysis running…</Loading> : "Run analysis"}{" "}
-                      <span>↗</span>
+                      <ArrowUp size={18} />
                     </button>
                   </div>
                 </div>
-                {guestMode && (
-                  <p className="guest-note">
-                    No sign-in required. Live forecasts aren’t available to guests;
-                    see a forecast in the recorded demo.
-                  </p>
-                )}
               </section>
+              {welcome && <Starters onPick={(prompt) => {
+                setQuestion(prompt);
+                queryRef.current?.focus();
+              }} />}
+              </>
               )}
             </>
           )}
@@ -1193,6 +1123,8 @@ export default function App() {
               <div className="history-list">
                 {connection === "Connecting" && !history.length ? (
                   <div className="empty"><Loading>Loading run history…</Loading></div>
+                ) : connectionError && !history.length ? (
+                  <div className="empty">Run history is unavailable until the connection is restored.</div>
                 ) : history.length ? (
                   history.map((r) => (
                     <button
@@ -1292,66 +1224,6 @@ export default function App() {
           </footer>}
         </div>
       </main>
-      {loginOpen && (
-        <div className="modal-backdrop">
-          <form
-            className="login-dialog"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!client || authBusy) return;
-              setAuthBusy(true);
-              void client.auth
-                .signInWithPassword({ email, password })
-                .then(({ error }) => {
-                  if (error) setError(error.message);
-                  else {
-                    setLoginOpen(false);
-                    setPassword("");
-                  }
-                }).catch((e) => setError((e as Error).message)).finally(() => setAuthBusy(false));
-            }}
-          >
-            <h2>Sign in to AegisAI</h2>
-            <p>Use your approved demonstration account.</p>
-            <label>
-              Email
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                autoComplete="email"
-              />
-            </label>
-            <label>
-              Password
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                autoComplete="current-password"
-              />
-            </label>
-            <div>
-              <button
-                className="small-button"
-                type="button"
-                disabled={authBusy}
-                onClick={() => {
-                  setLoginOpen(false);
-                  setPassword("");
-                }}
-              >
-                Cancel
-              </button>
-              <button className="primary-button" type="submit" disabled={authBusy}>
-                {authBusy ? <Loading>Signing in…</Loading> : "Sign in ↗"}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
 }

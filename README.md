@@ -2,7 +2,7 @@
 
 AegisAI turns questions about a synthetic retail business into evidence-backed briefings. FastAPI serves a React console; LangGraph schedules revenue analysis, forecasting, customer scoring and knowledge retrieval. Reports link back to SQL results and source citations.
 
-Visitors can ask live questions about revenue, customers or internal knowledge without an account or a daily guest run cap. The browser keeps a private guest session for viewing its analyses. Select **Help me get started** for a data overview and AI-generated prompt ideas, then use **Back to chat** to try one. You can also type **“How can I test this app?”** directly in chat. **Watch recorded demo** opens a separate page where you can explore and download a previous workflow without starting a model call. Guest runs do not fit forecasts.
+Visitors can ask live questions about revenue, forecasts, customers or internal knowledge without an account or a daily guest run cap. The browser keeps a private guest session for viewing its analyses. Select **Help me get started** for a data overview and AI-generated prompt ideas, then use **Back to chat** to try one. You can also type **“How can I test this app?”** directly in chat. **Watch recorded demo** opens a separate page where you can explore and download a previous workflow without starting a model call. Visitors can resume their own eligible interrupted analyses.
 
 ## What data is available?
 
@@ -30,7 +30,7 @@ Open the [live demo](https://autonomous-decision-intelligence-pl.vercel.app/) an
 | Knowledge and citations | How do NovaMart's revenue rules treat discounts, refunds, tax, and shipping? Cite the internal definition. |
 | Out-of-scope handling | Who won the 2018 FIFA World Cup? The agent should steer you back to supported NovaMart questions. |
 
-To inspect a forecast without fitting a model, select **Watch recorded demo**. This recording includes a 30-day revenue forecast alongside revenue, customer, and knowledge results. New forecast fits are not available to guests.
+To inspect a forecast without fitting a model, select **Watch recorded demo**. This recording includes a 30-day revenue forecast alongside revenue, customer, and knowledge results. To request a new forecast, ask for a 30-, 60-, or 90-day revenue outlook.
 
 ## Agent architecture
 
