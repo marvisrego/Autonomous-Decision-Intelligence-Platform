@@ -72,7 +72,7 @@ async def identity(
         or not settings.supabase_url
         or not settings.supabase_publishable_key
     ):
-        raise HTTPException(401, "Sign in to run an analysis")
+        raise HTTPException(401, "Analysis session is missing or expired")
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             result = await client.get(
@@ -221,8 +221,6 @@ def create_app() -> FastAPI:
             "environment": settings.app_env,
             "database_profile": settings.database_profile,
             "execution_backend": settings.execution_backend,
-            "supabase_url": settings.supabase_url,
-            "supabase_publishable_key": settings.supabase_publishable_key,
             "fault_injection_enabled": settings.fault_injection_enabled,
             "guest_runs_enabled": settings.guest_runs_available,
             "guest_session_active": settings.guest_runs_available
@@ -270,17 +268,8 @@ def create_app() -> FastAPI:
                 if settings.qdrant_url
                 else ""
             )
-            + (
-                " Signed-in testers can also request 30-, 60-, or 90-day revenue forecasts."
-                if not guest
-                else ""
-            )
-            + (
-                " Guests can run supported analyses without signing in. "
-                "Live forecasts are not available to guests; use Watch recorded demo instead."
-                if guest
-                else ""
-            )
+            + " Visitors can request 30-, 60-, or 90-day revenue forecasts."
+            + (" No account is needed for these analyses." if guest else "")
         )
         if settings.execution_mode == "mock":
             return {
@@ -545,8 +534,8 @@ def create_app() -> FastAPI:
         existing = await asyncio.to_thread(owned, rid, user, settings)
         if existing["execution_type"] != settings.execution_mode:
             raise HTTPException(409, "Resume requires the run's original execution mode")
-        if settings.execution_mode == "real_provider" and not user.tester:
-            raise HTTPException(403, "Live provider resume requires tester authorization")
+        if settings.execution_mode == "real_provider" and not (user.tester or user.guest):
+            raise HTTPException(403, "Resume requires an authorized run owner")
         engine = Engine(settings, Store(settings))
         try:
             if settings.execution_backend == "vercel_workflow":
